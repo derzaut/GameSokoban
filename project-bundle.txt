@@ -1,0 +1,935 @@
+// === .gitignore ===
+/target
+
+// === Cargo.toml ===
+[package]
+name = "sokoban"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+
+// === levels.txt ===
+#######
+#     #
+# @$. #
+#     #
+#######
+
+########
+#  #   #
+#  $ . #
+#@  $ .#
+#  #   #
+########
+
+#######
+#. $  #
+#  @  #
+#  $. #
+#######
+
+// === project-bundle.txt ===
+// === .gitignore ===
+/target
+
+// === Cargo.toml ===
+[package]
+name = "sokoban"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+
+// === levels.txt ===
+#######
+#     #
+# @$. #
+#     #
+#######
+
+########
+#  #   #
+#  $ . #
+#@  $ .#
+#  #   #
+########
+
+#######
+#. $  #
+#  @  #
+#  $. #
+#######
+
+// === project-bundle.txt ===
+
+// === README.md ===
+# Sokoban
+## ??????????
+- [????????](#????????)
+- [?????????](#?????????)
+## ????????
+?????? ???? "???????" ?? ????? Rust
+## ?????????
+```text
+sokoban/
++-- src/ - ?????????
+?   +-- game/ - ????
+?   ?    +-- mod.rs - ?????????? ??????????
+?   ?    +-- state.rs - ????: ?????? ????, ????????? ????
+?   ?    L-- level.rs - ?????? ??????? ?? ??????
+?   +-- main.rs  <- ??????? ????? ?????
+?   L-- lib.rs  < ???? ????: ??? ??? ?? ?????? println!/stdin
++-- .gitignore
+L-- Cargo.toml - ???? ? ?????????????
+```
+---
+@author: Andrey Alchin aka derzaut
+
+// === src/game/level.rs ===
+use crate::game::state::{
+    State, Tile
+};
+#[cfg(test)]
+const LEVEL1: &str = r#"#######
+                     #     #
+                     # @$. #
+                     #     #
+                     #######"#;
+#[cfg(test)]
+const BAD_LEVEL: &str = r#"#######
+#     #
+#  $. #
+#  .  #
+#######"#;
+
+#[derive(Debug)]
+pub struct LevelError {
+    pub level_index: usize,
+    pub kind: ErrorKind,
+}
+
+#[derive(Debug)]
+pub enum ErrorKind {
+    NoPlayer,
+    MultiplePlayers { count: usize },
+    NoBoxes,
+    BoxGoalMismatch { boxes: usize, goals: usize },
+}
+
+impl std::fmt::Display for LevelError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "??????? #{}: ", self.level_index)?;
+        match &self.kind {
+            ErrorKind::NoPlayer => write!(f, "??? ?????? (@ ??? +)"),
+            ErrorKind::MultiplePlayers { count } => write!(f, "??????? {count}, ????? ????"),
+            ErrorKind::NoBoxes => write!(f, "??? ???????"),
+            ErrorKind::BoxGoalMismatch { boxes, goals } => {
+                write!(f, "??????? {boxes}, ????? {goals} ? ?? ?????????")
+            }
+        }
+    }
+}
+
+impl std::error::Error for LevelError {}
+
+/// ????????? ????? ?? ?????? ?? ?????? ???????.
+pub fn parse_levels(text: &str) -> Result<Vec<State>, LevelError> {
+    // ????????? ?? ????? ??? ?????????? ?????? ???????
+    let mut levels_raw: Vec<String> = Vec::new();
+    let mut current = String::new();
+
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            if !current.is_empty() {
+                levels_raw.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push_str(line);
+            current.push('\n');
+        }
+    }
+    if !current.is_empty() {
+        levels_raw.push(current);
+    }
+
+    let mut states = Vec::with_capacity(levels_raw.len());
+    for (idx, raw) in levels_raw.iter().enumerate() {
+        let st = parse_one(raw).map_err(|kind| LevelError {
+            level_index: idx,
+            kind,
+        })?;
+        states.push(st);
+    }
+    Ok(states)
+}
+
+/// ?????? ???? ??????? ? ?????????? ???.
+fn parse_one(text: &str) -> Result<State, ErrorKind> {
+    let state = State::parse(text); // ?????????? ??? State::parse
+
+    // ?????????: ??????? ??????? ?? ????? ????? as_char()
+    let mut players = 0;
+    let mut boxes = 0;
+    let mut goals = 0;
+
+    for t in state.tiles() {
+        if matches!(t, Tile::Player | Tile::PlayerOnGoal) {
+            players += 1;
+        }
+        if matches!(t, Tile::Box | Tile::BoxOnGoal) {
+            boxes += 1;
+        }
+        // ???? ? ??? Goal, BoxOnGoal ? PlayerOnGoal
+        if matches!(t, Tile::Goal | Tile::BoxOnGoal | Tile::PlayerOnGoal) {
+            goals += 1;
+        }
+    }
+
+    if players == 0 {
+        return Err(ErrorKind::NoPlayer);
+    }
+    if players > 1 {
+        return Err(ErrorKind::MultiplePlayers { count: players });
+    }
+    if boxes == 0 {
+        return Err(ErrorKind::NoBoxes);
+    }
+    if boxes != goals {
+        return Err(ErrorKind::BoxGoalMismatch { boxes, goals });
+    }
+    Ok(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_good_level() {
+        let levels = parse_levels(LEVEL1).unwrap();
+        assert_eq!(levels.len(), 1);
+    }
+
+    #[test]
+    fn rejects_bad_level() {
+        assert!(parse_levels(BAD_LEVEL).is_err());
+    }
+}
+
+// === src/game/mod.rs ===
+pub mod level;
+pub mod state;
+
+// === src/game/state.rs ===
+// ???? ?????? ????. ??? enum ? ?????? union'? ?????????,
+// ? ??? ??????? ?????? ????? ????????? ?? match ?? ???.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tile {
+    Wall,
+    Floor,
+    Goal,
+    Box,
+    BoxOnGoal,
+    Player,
+    PlayerOnGoal,
+}
+
+impl Tile {
+    fn from_char(c: char) -> Tile {
+        match c {
+            '#' => Tile::Wall,
+            '.' => Tile::Goal,
+            '$' => Tile::Box,
+            '*' => Tile::BoxOnGoal,
+            '@' => Tile::Player,
+            '+' => Tile::PlayerOnGoal,
+            _ => Tile::Floor,
+        }
+    }
+
+    pub fn as_char(self) -> char {
+        match self {
+            Tile::Wall => '#',
+            Tile::Floor => ' ',
+            Tile::Goal => '.',
+            Tile::Box => '$',
+            Tile::BoxOnGoal => '*',
+            Tile::Player => '@',
+            Tile::PlayerOnGoal => '+',
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Drive {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl Drive {
+    fn delta(self) -> (isize, isize) {
+        match self {
+            Drive::Up => (-1, 0),
+            Drive::Down => (1, 0),
+            Drive::Left => (0, -1),
+            Drive::Right => (0, 1),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct State {
+    grid: Vec<Vec<Tile>>,
+    player: (usize, usize),
+}
+
+impl State {
+    pub(crate) fn parse(text: &str) -> State {
+        let mut grid = Vec::new();
+        let mut player = (0, 0);
+        for (r, line) in text.lines().enumerate() {
+            let mut row = Vec::new();
+            for (c, ch) in line.chars().enumerate() {
+                if ch == '@' || ch == '+' {
+                    player = (r, c);
+                }
+                row.push(Tile::from_char(ch));
+            }
+            grid.push(row);
+        }
+        State { grid, player }
+    }
+
+    // ?????????? ????????? ?? ???????????: ?? ???????? ???? ? None.
+    // ??? ??? ??? Option ? ????????: ????? ?? ???? = ??? ??????.
+    pub(crate) fn get(&self, r: isize, c: isize) -> Option<Tile> {
+        self.grid.get(r as usize)?.get(c as usize).copied()
+    }
+
+    fn set(&mut self, r: usize, c: usize, t: Tile) {
+        self.grid[r][c] = t;
+    }
+
+    // ???? ???. ?????????? true, ???? ??? ??????.
+    // ?????? ????: ???? ??????? ??????? ? ??????? ?????? ?? ???.
+    pub fn step(&mut self, d: Drive) -> bool {
+        let (dr, dc) = d.delta();
+        let (pr, pc) = (self.player.0 as isize, self.player.1 as isize);
+        let (tr, tc) = (pr + dr, pc + dc);
+
+        let target = match self.get(tr, tc) {
+            Some(t) => t,
+            None => return false, // ???? ????
+        };
+
+        // ??? ????????? ?? ?????, ??? ????? ?????: ???? ?? ????? ?? ???? ? ????.
+        let leave_here = if self.get(pr, pc) == Some(Tile::PlayerOnGoal) {
+            Tile::Goal
+        } else {
+            Tile::Floor
+        };
+
+        match target {
+            Tile::Wall => false,
+            Tile::Box | Tile::BoxOnGoal => {
+                let (br, bc) = (tr + dr, tc + dc);
+                let behind = self.get(br, bc);
+                match behind {
+                    Some(Tile::Floor) | Some(Tile::Goal) => {
+                        // ???? ????? ???????: ?? ??? ? ?????? ???????, ?? ???? ? ?? ????.
+                        let box_new = if behind == Some(Tile::Goal) {
+                            Tile::BoxOnGoal
+                        } else {
+                            Tile::Box
+                        };
+                        // ??? ???????? ???? ??? ???.
+                        let under = if target == Tile::BoxOnGoal {
+                            Tile::Goal
+                        } else {
+                            Tile::Floor
+                        };
+                        let stand = if under == Tile::Goal {
+                            Tile::PlayerOnGoal
+                        } else {
+                            Tile::Player
+                        };
+
+                        self.set(br as usize, bc as usize, box_new);
+                        self.set(tr as usize, tc as usize, stand);
+                        self.set(pr as usize, pc as usize, leave_here);
+                        self.player = (tr as usize, tc as usize);
+                        true
+                    }
+                    _ => false, // ?? ???????? ????? ??? ?????? ???????
+                }
+            }
+            // ????????? ?????? ??? ?????? ???? ? ?????? ???.
+            _ => {
+                self.set(
+                    tr as usize,
+                    tc as usize,
+                    if target == Tile::Goal {
+                        Tile::PlayerOnGoal
+                    } else {
+                        Tile::Player
+                    },
+                );
+                self.set(pr as usize, pc as usize, leave_here);
+                self.player = (tr as usize, tc as usize);
+                true
+            }
+        }
+    }
+
+    // ??????: ?? ???????? ?? ????? ??????? ???? ????.
+    pub fn is_solved(&self) -> bool {
+        self.grid.iter().flatten().all(|t| t != &Tile::Box)
+    }
+
+    // ????????? ???? ?????? ????.
+    pub fn tiles(&self) -> impl Iterator<Item = Tile> + '_ {
+        self.grid.iter().flatten().copied()
+    }
+
+    /// ??????/?????? ? ????? ????? ??????? ??? ????????/?????????????.
+    pub fn width(&self) -> usize {
+        self.grid.first().map_or(0, |r| r.len())
+    }
+    pub fn height(&self) -> usize {
+        self.grid.len()
+    }
+
+    /// ??????? ?????? ? ???? ?????? ??????? ??????????.
+    pub fn player(&self) -> (usize, usize) {
+        self.player
+    }
+}
+
+// === src/lib.rs ===
+pub mod game;
+
+// === src/main.rs ===
+mod render;
+use render::render;
+use sokoban::game::level::parse_levels;
+
+fn main() {
+    let text = std::fs::read_to_string("levels.txt").unwrap();
+    let mut levels = parse_levels(&text).unwrap();
+    let state = &mut levels[0];
+
+    println!("\n{}", render(state, "??????? 1", 0));
+
+    if state.is_solved() {
+        println!("??????? ??????? ?? 0 ?????!");
+    }
+}
+
+// === src/render.rs ===
+use sokoban::game::state::State;
+
+pub fn render(state: &State, name: &str, moves: usize) -> String {
+    let mut out = String::from("\x1B[2J\x1B[1;1H");
+    out.push_str(&format!("{name} ? ?????: {moves}\n"));
+    out.push_str("w/a/s/d ? ???, u ? ??????, r ? ??????, q ? ?????\n\n");
+
+    // ??? ?? ???????: ????? ?????, ??? ????????? ??????, ?????????? width()
+    let w = state.width();
+    for (i, t) in state.tiles().enumerate() {
+        out.push(t.as_char());
+        if (i + 1) % w == 0 {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+// === CHECKS (cargo fmt / clippy / test) ===
+
+// ---------- cargo fmt --check ----------
+// exit code: 1, time: 156 ms
+Diff in \\?\E:\Projects\Rust\TestApp\sokoban\src\game\level.rs:1:
+[31m-use crate::game::state::{
+[0m[31m-    State, Tile
+[0m[31m-};
+[0m[32m+use crate::game::state::{State, Tile};
+[0m #[cfg(test)]
+ const LEVEL1: &str = r#"#######
+                      #     #
+
+// ---------- cargo clippy ----------
+// exit code: 0, time: 235 ms
+cargo.exe :     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.09s
+E:\Projects\Rust\TestApp\sokoban\pack-project.ps1:53 ????:19
++         $output = & cargo @($c.Args) 2>&1 | Out-String
++                   ~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (    Finished `d...get(s) in 0.09s:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+
+// ---------- cargo test ----------
+// exit code: 0, time: 249 ms
+cargo.exe :     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.10s
+E:\Projects\Rust\TestApp\sokoban\pack-project.ps1:53 ????:19
++         $output = & cargo @($c.Args) 2>&1 | Out-String
++                   ~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (    Finished `t...get(s) in 0.10s:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+     Running unittests src\lib.rs (target\debug\build\sokoban/da55780a96eef7da\out\sokoban-da55780a96eef7da.exe)
+
+running 2 tests
+test game::level::tests::parses_good_level ... ok
+test game::level::tests::rejects_bad_level ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs (target\debug\build\sokoban/e707b087a8679097\out\sokoban-e707b087a8679097.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests sokoban
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+// === README.md ===
+# Sokoban
+## Оглавление
+- [Описание](#Описание)
+- [Структура](#Структура)
+## Описание
+Проект игры "Сокобан" на языке Rust
+## Структура
+```text
+sokoban/
++-- src/ - исходники
+¦   +-- game/ - игра
+¦   ¦    +-- mod.rs - объявление подмодулей
+¦   ¦    +-- state.rs - типы: клетка поля, состояние игры
+¦   ¦    L-- level.rs - парсер уровней из текста
+¦   +-- main.rs  <- главная точка входа
+¦   L-- lib.rs  < ядро игры: тут НЕТ ни одного println!/stdin
++-- .gitignore
+L-- Cargo.toml - файл с зависимостями
+```
+---
+@author: Andrey Alchin aka derzaut
+
+// === src/game/level.rs ===
+use crate::game::state::{
+    State, Tile
+};
+#[cfg(test)]
+const LEVEL1: &str = r#"#######
+                     #     #
+                     # @$. #
+                     #     #
+                     #######"#;
+#[cfg(test)]
+const BAD_LEVEL: &str = r#"#######
+#     #
+#  $. #
+#  .  #
+#######"#;
+
+#[derive(Debug)]
+pub struct LevelError {
+    pub level_index: usize,
+    pub kind: ErrorKind,
+}
+
+#[derive(Debug)]
+pub enum ErrorKind {
+    NoPlayer,
+    MultiplePlayers { count: usize },
+    NoBoxes,
+    BoxGoalMismatch { boxes: usize, goals: usize },
+}
+
+impl std::fmt::Display for LevelError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "уровень #{}: ", self.level_index)?;
+        match &self.kind {
+            ErrorKind::NoPlayer => write!(f, "нет игрока (@ или +)"),
+            ErrorKind::MultiplePlayers { count } => write!(f, "игроков {count}, нужен один"),
+            ErrorKind::NoBoxes => write!(f, "нет коробок"),
+            ErrorKind::BoxGoalMismatch { boxes, goals } => {
+                write!(f, "коробок {boxes}, целей {goals} — не совпадает")
+            }
+        }
+    }
+}
+
+impl std::error::Error for LevelError {}
+
+/// Разбивает текст на уровни по пустым строкам.
+pub fn parse_levels(text: &str) -> Result<Vec<State>, LevelError> {
+    // Разделяем по одной или нескольким пустым строкам
+    let mut levels_raw: Vec<String> = Vec::new();
+    let mut current = String::new();
+
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            if !current.is_empty() {
+                levels_raw.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push_str(line);
+            current.push('\n');
+        }
+    }
+    if !current.is_empty() {
+        levels_raw.push(current);
+    }
+
+    let mut states = Vec::with_capacity(levels_raw.len());
+    for (idx, raw) in levels_raw.iter().enumerate() {
+        let st = parse_one(raw).map_err(|kind| LevelError {
+            level_index: idx,
+            kind,
+        })?;
+        states.push(st);
+    }
+    Ok(states)
+}
+
+/// Парсит один уровень и валидирует его.
+fn parse_one(text: &str) -> Result<State, ErrorKind> {
+    let state = State::parse(text); // используем ваш State::parse
+
+    // Валидация: считаем символы по гриду через as_char()
+    let mut players = 0;
+    let mut boxes = 0;
+    let mut goals = 0;
+
+    for t in state.tiles() {
+        if matches!(t, Tile::Player | Tile::PlayerOnGoal) {
+            players += 1;
+        }
+        if matches!(t, Tile::Box | Tile::BoxOnGoal) {
+            boxes += 1;
+        }
+        // Цель — это Goal, BoxOnGoal и PlayerOnGoal
+        if matches!(t, Tile::Goal | Tile::BoxOnGoal | Tile::PlayerOnGoal) {
+            goals += 1;
+        }
+    }
+
+    if players == 0 {
+        return Err(ErrorKind::NoPlayer);
+    }
+    if players > 1 {
+        return Err(ErrorKind::MultiplePlayers { count: players });
+    }
+    if boxes == 0 {
+        return Err(ErrorKind::NoBoxes);
+    }
+    if boxes != goals {
+        return Err(ErrorKind::BoxGoalMismatch { boxes, goals });
+    }
+    Ok(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_good_level() {
+        let levels = parse_levels(LEVEL1).unwrap();
+        assert_eq!(levels.len(), 1);
+    }
+
+    #[test]
+    fn rejects_bad_level() {
+        assert!(parse_levels(BAD_LEVEL).is_err());
+    }
+}
+
+// === src/game/mod.rs ===
+pub mod level;
+pub mod state;
+
+// === src/game/state.rs ===
+// Типы клеток поля. Это enum — аналог union'а вариантов,
+// и вся игровая логика будет построена на match по ним.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tile {
+    Wall,
+    Floor,
+    Goal,
+    Box,
+    BoxOnGoal,
+    Player,
+    PlayerOnGoal,
+}
+
+impl Tile {
+    fn from_char(c: char) -> Tile {
+        match c {
+            '#' => Tile::Wall,
+            '.' => Tile::Goal,
+            '$' => Tile::Box,
+            '*' => Tile::BoxOnGoal,
+            '@' => Tile::Player,
+            '+' => Tile::PlayerOnGoal,
+            _ => Tile::Floor,
+        }
+    }
+
+    pub fn as_char(self) -> char {
+        match self {
+            Tile::Wall => '#',
+            Tile::Floor => ' ',
+            Tile::Goal => '.',
+            Tile::Box => '$',
+            Tile::BoxOnGoal => '*',
+            Tile::Player => '@',
+            Tile::PlayerOnGoal => '+',
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Drive {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl Drive {
+    fn delta(self) -> (isize, isize) {
+        match self {
+            Drive::Up => (-1, 0),
+            Drive::Down => (1, 0),
+            Drive::Left => (0, -1),
+            Drive::Right => (0, 1),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct State {
+    grid: Vec<Vec<Tile>>,
+    player: (usize, usize),
+}
+
+impl State {
+    pub(crate) fn parse(text: &str) -> State {
+        let mut grid = Vec::new();
+        let mut player = (0, 0);
+        for (r, line) in text.lines().enumerate() {
+            let mut row = Vec::new();
+            for (c, ch) in line.chars().enumerate() {
+                if ch == '@' || ch == '+' {
+                    player = (r, c);
+                }
+                row.push(Tile::from_char(ch));
+            }
+            grid.push(row);
+        }
+        State { grid, player }
+    }
+
+    // Безопасное обращение по координатам: за границей поля — None.
+    // Это как раз Option в действии: выход за край = нет клетки.
+    pub(crate) fn get(&self, r: isize, c: isize) -> Option<Tile> {
+        self.grid.get(r as usize)?.get(c as usize).copied()
+    }
+
+    fn set(&mut self, r: usize, c: usize, t: Tile) {
+        self.grid[r][c] = t;
+    }
+
+    // Один шаг. Возвращает true, если ход удался.
+    // Сердце игры: если впереди коробка — смотрим клетку ЗА ней.
+    pub fn step(&mut self, d: Drive) -> bool {
+        let (dr, dc) = d.delta();
+        let (pr, pc) = (self.player.0 as isize, self.player.1 as isize);
+        let (tr, tc) = (pr + dr, pc + dc);
+
+        let target = match self.get(tr, tc) {
+            Some(t) => t,
+            None => return false, // край поля
+        };
+
+        // Что останется на месте, где стоял игрок: если он стоял на цели — цель.
+        let leave_here = if self.get(pr, pc) == Some(Tile::PlayerOnGoal) {
+            Tile::Goal
+        } else {
+            Tile::Floor
+        };
+
+        match target {
+            Tile::Wall => false,
+            Tile::Box | Tile::BoxOnGoal => {
+                let (br, bc) = (tr + dr, tc + dc);
+                let behind = self.get(br, bc);
+                match behind {
+                    Some(Tile::Floor) | Some(Tile::Goal) => {
+                        // Куда ляжет коробка: на пол — просто коробка, на цель — на цели.
+                        let box_new = if behind == Some(Tile::Goal) {
+                            Tile::BoxOnGoal
+                        } else {
+                            Tile::Box
+                        };
+                        // Под коробкой цель или пол.
+                        let under = if target == Tile::BoxOnGoal {
+                            Tile::Goal
+                        } else {
+                            Tile::Floor
+                        };
+                        let stand = if under == Tile::Goal {
+                            Tile::PlayerOnGoal
+                        } else {
+                            Tile::Player
+                        };
+
+                        self.set(br as usize, bc as usize, box_new);
+                        self.set(tr as usize, tc as usize, stand);
+                        self.set(pr as usize, pc as usize, leave_here);
+                        self.player = (tr as usize, tc as usize);
+                        true
+                    }
+                    _ => false, // за коробкой стена или другая коробка
+                }
+            }
+            // Свободная клетка или пустая цель — просто идём.
+            _ => {
+                self.set(
+                    tr as usize,
+                    tc as usize,
+                    if target == Tile::Goal {
+                        Tile::PlayerOnGoal
+                    } else {
+                        Tile::Player
+                    },
+                );
+                self.set(pr as usize, pc as usize, leave_here);
+                self.player = (tr as usize, tc as usize);
+                true
+            }
+        }
+    }
+
+    // Победа: не осталось ни одной коробки мимо цели.
+    pub fn is_solved(&self) -> bool {
+        self.grid.iter().flatten().all(|t| t != &Tile::Box)
+    }
+
+    // Получение всех клеток поля.
+    pub fn tiles(&self) -> impl Iterator<Item = Tile> + '_ {
+        self.grid.iter().flatten().copied()
+    }
+
+    /// Ширина/высота — часто нужны рендеру для отступов/центрирования.
+    pub fn width(&self) -> usize {
+        self.grid.first().map_or(0, |r| r.len())
+    }
+    pub fn height(&self) -> usize {
+        self.grid.len()
+    }
+
+    /// Позиция игрока — если рендер захочет подсветить.
+    pub fn player(&self) -> (usize, usize) {
+        self.player
+    }
+}
+
+// === src/lib.rs ===
+pub mod game;
+
+// === src/main.rs ===
+mod render;
+use render::render;
+use sokoban::game::level::parse_levels;
+
+fn main() {
+    let text = std::fs::read_to_string("levels.txt").unwrap();
+    let mut levels = parse_levels(&text).unwrap();
+    let state = &mut levels[0];
+
+    println!("\n{}", render(state, "Уровень 1", 0));
+
+    if state.is_solved() {
+        println!("Уровень пройден за 0 ходов!");
+    }
+}
+
+// === src/render.rs ===
+use sokoban::game::state::State;
+
+pub fn render(state: &State, name: &str, moves: usize) -> String {
+    let mut out = String::from("\x1B[2J\x1B[1;1H");
+    out.push_str(&format!("{name} — ходов: {moves}\n"));
+    out.push_str("w/a/s/d — ход, u — отмена, r — заново, q — выход\n\n");
+
+    // Идём по строкам: чтобы знать, где кончается строка, используем width()
+    let w = state.width();
+    for (i, t) in state.tiles().enumerate() {
+        out.push(t.as_char());
+        if (i + 1) % w == 0 {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+// === CHECKS (cargo fmt / clippy / test) ===
+
+// ---------- cargo fmt --check ----------
+// exit code: 1, time: 150 ms
+Diff in \\?\E:\Projects\Rust\TestApp\sokoban\src\game\level.rs:1:
+[31m-use crate::game::state::{
+[0m[31m-    State, Tile
+[0m[31m-};
+[0m[32m+use crate::game::state::{State, Tile};
+[0m #[cfg(test)]
+ const LEVEL1: &str = r#"#######
+                      #     #
+
+// ---------- cargo clippy ----------
+// exit code: 0, time: 221 ms
+cargo.exe :     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.09s
+E:\Projects\Rust\TestApp\sokoban\pack-project.ps1:53 знак:19
++         $output = & cargo @($c.Args) 2>&1 | Out-String
++                   ~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (    Finished `d...get(s) in 0.09s:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+
+// ---------- cargo test ----------
+// exit code: 0, time: 231 ms
+cargo.exe :     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.10s
+E:\Projects\Rust\TestApp\sokoban\pack-project.ps1:53 знак:19
++         $output = & cargo @($c.Args) 2>&1 | Out-String
++                   ~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (    Finished `t...get(s) in 0.10s:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+     Running unittests src\lib.rs (target\debug\build\sokoban/da55780a96eef7da\out\sokoban-da55780a96eef7da.exe)
+
+running 2 tests
+test game::level::tests::parses_good_level ... ok
+test game::level::tests::rejects_bad_level ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs (target\debug\build\sokoban/e707b087a8679097\out\sokoban-e707b087a8679097.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests sokoban
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
