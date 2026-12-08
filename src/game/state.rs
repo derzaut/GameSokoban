@@ -6,7 +6,7 @@ pub enum TileError {
 impl std::fmt::Display for TileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            TileError::InvalidChar(c) => write!(f, "неизвестный символ '{c:?}'", c = c),
+            TileError::InvalidChar(c) => write!(f, "неизвестный символ '{c:?}'"),
         }
     }
 }
@@ -82,11 +82,23 @@ impl Direction {
 #[derive(Debug)]
 pub enum ErrorKind {
     NoPlayer,
-    MultiplePlayers { count: usize },
+    MultiplePlayers {
+        count: usize,
+    },
     NoBoxes,
-    BoxGoalMismatch { boxes: usize, goals: usize },
-    SizeMismatch { initial_width: usize, current_width: usize },
-    InvalidChar { row: usize, col: usize, ch: char },
+    BoxGoalMismatch {
+        boxes: usize,
+        goals: usize,
+    },
+    SizeMismatch {
+        initial_width: usize,
+        current_width: usize,
+    },
+    InvalidChar {
+        row: usize,
+        col: usize,
+        ch: char,
+    },
 }
 
 impl std::fmt::Display for ErrorKind {
@@ -95,12 +107,16 @@ impl std::fmt::Display for ErrorKind {
             ErrorKind::NoPlayer => write!(f, "нет игрока (@ или +)"),
             ErrorKind::MultiplePlayers { count } => write!(f, "игроков {count}, нужен один"),
             ErrorKind::NoBoxes => write!(f, "нет коробок"),
-            ErrorKind::BoxGoalMismatch { boxes, goals } =>
-                write!(f, "коробок {boxes}, целей {goals} — не совпадает"),
-            ErrorKind::SizeMismatch { initial_width, current_width } =>
-                write!(f, "ширина {current_width}, должна быть {initial_width}"),
-            ErrorKind::InvalidChar { row, col, ch } =>
-                write!(f, "символ {ch:?} в строке {row}, колонке {col}"),
+            ErrorKind::BoxGoalMismatch { boxes, goals } => {
+                write!(f, "коробок {boxes}, целей {goals} — не совпадает")
+            }
+            ErrorKind::SizeMismatch {
+                initial_width,
+                current_width,
+            } => write!(f, "ширина {current_width}, должна быть {initial_width}"),
+            ErrorKind::InvalidChar { row, col, ch } => {
+                write!(f, "символ {ch:?} в строке {row}, колонке {col}")
+            }
         }
     }
 }
@@ -125,7 +141,7 @@ impl StepOutcome {
     }
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct State {
     grid: Vec<Vec<Tile>>,
     player: (usize, usize),
@@ -140,14 +156,22 @@ impl State {
         let mut box_count = 0;
         let mut goal_count = 0;
         for (r, line) in text.lines().enumerate() {
-            if r == 0 { initial_width = line.len(); }
-            else if line.len() != initial_width {
-                return Err(ErrorKind::SizeMismatch { initial_width, current_width: line.len() });
+            if r == 0 {
+                initial_width = line.chars().count();
+            } else if line.chars().count() != initial_width {
+                return Err(ErrorKind::SizeMismatch {
+                    initial_width,
+                    current_width: line.len(),
+                });
             }
             let mut row = Vec::new();
             for (c, ch) in line.chars().enumerate() {
-                let tile = Tile::from_char(ch).map_err(|_| ErrorKind::InvalidChar { row: r, col: c, ch })?;
-                if ch=='$' || ch=='*' {
+                let tile = Tile::from_char(ch).map_err(|_| ErrorKind::InvalidChar {
+                    row: r,
+                    col: c,
+                    ch,
+                })?;
+                if ch == '$' || ch == '*' {
                     box_count += 1;
                 }
                 if ch == '@' || ch == '+' {
@@ -163,13 +187,18 @@ impl State {
         }
         if box_count == 0 {
             return Err(ErrorKind::NoBoxes);
-        }else if box_count != goal_count {
-            return Err(ErrorKind::BoxGoalMismatch { boxes: box_count, goals: goal_count });
+        } else if box_count != goal_count {
+            return Err(ErrorKind::BoxGoalMismatch {
+                boxes: box_count,
+                goals: goal_count,
+            });
         }
         let player = match player {
             None => return Err(ErrorKind::NoPlayer),
-            Some(p) if player_count > 1 => {
-                return Err(ErrorKind::MultiplePlayers { count: player_count })
+            Some(_) if player_count > 1 => {
+                return Err(ErrorKind::MultiplePlayers {
+                    count: player_count,
+                });
             }
             Some(p) => p,
         };
@@ -178,7 +207,7 @@ impl State {
 
     // Безопасное обращение по координатам: за границей поля — None.
     // Это как раз Option в действии: выход за край = нет клетки.
-    pub(crate) fn get(&self, r: isize, c: isize) -> Option<Tile> {
+    fn get(&self, r: isize, c: isize) -> Option<Tile> {
         self.grid.get(r as usize)?.get(c as usize).copied()
     }
 
@@ -188,14 +217,14 @@ impl State {
 
     // Один шаг. Возвращает StepOutcome, который говорит о результате.
     // Сердце игры: если впереди коробка — смотрим клетку ЗА ней.
-    pub fn step(&mut self, d: Direction) -> StepOutcome {
+    pub(crate) fn step(&mut self, d: Direction) -> StepOutcome {
         let (dr, dc) = d.delta();
         let (pr, pc) = (self.player.0 as isize, self.player.1 as isize);
         let (tr, tc) = (pr + dr, pc + dc);
 
         let target = match self.get(tr, tc) {
             Some(t) => t,
-            None => return StepOutcome::Blocked,          // край поля
+            None => return StepOutcome::Blocked, // край поля
         };
 
         let leave_here = if self.get(pr, pc) == Some(Tile::PlayerOnGoal) {
@@ -205,7 +234,7 @@ impl State {
         };
 
         match target {
-            Tile::Wall => StepOutcome::Blocked,           // ← было false
+            Tile::Wall => StepOutcome::Blocked,
             Tile::Box | Tile::BoxOnGoal => {
                 let (br, bc) = (tr + dr, tc + dc);
                 let behind = self.get(br, bc);
@@ -231,9 +260,9 @@ impl State {
                         self.set(tr as usize, tc as usize, stand);
                         self.set(pr as usize, pc as usize, leave_here);
                         self.player = (tr as usize, tc as usize);
-                        StepOutcome::Moved { pushed: true }    // ← было true
+                        StepOutcome::Moved { pushed: true }
                     }
-                    _ => StepOutcome::Blocked,                 // за коробкой стена/коробка
+                    _ => StepOutcome::Blocked, // за коробкой стена/коробка
                 }
             }
             _ => {
@@ -248,46 +277,46 @@ impl State {
                 );
                 self.set(pr as usize, pc as usize, leave_here);
                 self.player = (tr as usize, tc as usize);
-                StepOutcome::Moved { pushed: false }           // ← было true
+                StepOutcome::Moved { pushed: false }
             }
         }
     }
 
     // Отмена хода. Принимает последний ход и флаг, была ли толкнута коробка.
-    pub fn undo_step(&mut self, d: Direction, pushed: bool) {
+    pub(crate) fn undo_step(&mut self, d: Direction, pushed: bool) {
         let (dr, dc) = d.delta();
-        let (pr, pc) = (self.player.0 as isize, self.player.1 as isize);
-        let (tr, tc) = (pr - dr, pc - dc);
-        let target = self.get(tr, tc);
-        match target {
+        let (tr, tc) = (self.player.0 as isize, self.player.1 as isize);
+        let (pr, pc) = (tr - dr, tc - dc);
+        let return_to = self.get(pr, pc);
+        match return_to {
             Some(Tile::Floor) => {
-                self.set(tr as usize, tc as usize, Tile::Player);
+                self.set(pr as usize, pc as usize, Tile::Player);
             }
             Some(Tile::Goal) => {
-                self.set(tr as usize, tc as usize, Tile::PlayerOnGoal);
+                self.set(pr as usize, pc as usize, Tile::PlayerOnGoal);
             }
             _ => (),
         }
-        let player = self.get(pr, pc);
-        match player {
+        let from = self.get(tr, tc);
+        match from {
             Some(Tile::PlayerOnGoal) => {
                 if pushed {
-                    self.set(pr as usize, pc as usize, Tile::BoxOnGoal)
-                }else{
-                    self.set(pr as usize, pc as usize, Tile::Goal)
+                    self.set(tr as usize, tc as usize, Tile::BoxOnGoal)
+                } else {
+                    self.set(tr as usize, tc as usize, Tile::Goal)
                 }
             }
             Some(Tile::Player) => {
                 if pushed {
-                    self.set(pr as usize, pc as usize, Tile::Box)
-                }else{
-                    self.set(pr as usize, pc as usize, Tile::Floor)
+                    self.set(tr as usize, tc as usize, Tile::Box)
+                } else {
+                    self.set(tr as usize, tc as usize, Tile::Floor)
                 }
             }
             _ => (),
         }
         if pushed {
-            let (br, bc) = (pr + dr, pc + dc);
+            let (br, bc) = (tr + dr, tc + dc);
             let box_tile = self.get(br, bc);
             match box_tile {
                 Some(Tile::Box) => {
@@ -299,7 +328,7 @@ impl State {
                 _ => (),
             }
         }
-        self.player = (tr as usize, tc as usize);
+        self.player = (pr as usize, pc as usize);
     }
 
     // Победа: не осталось ни одной коробки мимо цели.
@@ -325,29 +354,205 @@ impl State {
         self.player
     }
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn walk_into_floor_moves_without_push() {
+        let mut s = State::parse(include_str!("../tests/01.txt")).unwrap();
+        assert_eq!(
+            s.step(Direction::Right),
+            StepOutcome::Moved { pushed: false }
+        );
+    }
 
-//#[test]
-//fn walk_into_floor_moves_without_push() {
-//    let mut s = /* State с игроком и свободной клеткой впереди */;
-//    assert_eq!(s.step(Direction::Right), StepOutcome::Moved { pushed: false });
-//}
-//
-//#[test]
-//fn push_box_into_floor() {
-//    let mut s = /* ... */;
-//    assert_eq!(s.step(Direction::Right), StepOutcome::Moved { pushed: true });
-//    // и коробка реально сдвинулась:
-//    // assert_eq!(s.get(...), Some(Tile::Box));
-//}
-//
-//#[test]
-//fn push_box_into_wall_is_blocked() {
-//    let mut s = /* ... */;
-//    assert_eq!(s.step(Direction::Right), StepOutcome::Blocked);
-//}
-//
-//#[test]
-//fn walk_into_wall_is_blocked() {
-//    let mut s = /* ... */;
-//    assert_eq!(s.step(Direction::Up), StepOutcome::Blocked);
-//}
+    #[test]
+    fn push_box_into_floor() {
+        let mut s = State::parse(include_str!("../tests/02.txt")).unwrap();
+        assert_eq!(
+            s.step(Direction::Right),
+            StepOutcome::Moved { pushed: true }
+        );
+        // и коробка реально сдвинулась:
+        assert_eq!(s.get(2, 4), Some(Tile::Box));
+    }
+
+    #[test]
+    fn push_box_into_wall_is_blocked() {
+        let mut s = State::parse(include_str!("../tests/03.txt")).unwrap();
+        assert_eq!(s.step(Direction::Right), StepOutcome::Blocked);
+    }
+
+    #[test]
+    fn walk_into_wall_is_blocked() {
+        let mut s = State::parse(include_str!("../tests/04.txt")).unwrap();
+        assert_eq!(s.step(Direction::Up), StepOutcome::Blocked);
+    }
+    #[test]
+    fn walk_onto_goal_becomes_player_on_goal() {
+        // @ .   → шаг вправо → поле: [Floor][PlayerOnGoal]
+        let mut s = State::parse(include_str!("../tests/05a_walk_onto_goal.txt")).unwrap();
+        assert_eq!(
+            s.step(Direction::Right),
+            StepOutcome::Moved { pushed: false }
+        );
+        let p = s.player();
+        assert_eq!(p, (1, 2));
+        assert_eq!(s.get(1, 2), Some(Tile::PlayerOnGoal));
+        assert_eq!(s.get(1, 1), Some(Tile::Floor));
+    }
+    #[test]
+    fn walk_off_goal_leaves_goal_behind() {
+        // #####
+        // #+  #
+        // # $ #
+        // #####
+        let mut s = State::parse(include_str!("../tests/05b_walk_off_goal.txt")).unwrap();
+        let p0 = s.player();
+        assert_eq!(
+            s.step(Direction::Right),
+            StepOutcome::Moved { pushed: false }
+        );
+        assert_eq!(s.get(1, 2), Some(Tile::Player));
+        assert_eq!(s.get(p0.0 as isize, p0.1 as isize), Some(Tile::Goal)); // ушёл с цели
+    }
+
+    #[test]
+    fn push_box_onto_goal_becomes_box_on_goal() {
+        // @$ .   → шаг вправо → [Floor][Player][BoxOnGoal]
+        let mut s = State::parse(include_str!("../tests/06_push_onto_goal.txt")).unwrap();
+        assert_eq!(
+            s.step(Direction::Right),
+            StepOutcome::Moved { pushed: true }
+        );
+        assert_eq!(s.get(2, 4), Some(Tile::BoxOnGoal));
+    }
+
+    #[test]
+    fn push_box_off_goal_leaves_goal_under_player() {
+        // @*     → шаг вправо → [Floor][PlayerOnGoal][Box]
+        let mut s = State::parse(include_str!("../tests/07_push_off_goal.txt")).unwrap();
+        assert_eq!(
+            s.step(Direction::Right),
+            StepOutcome::Moved { pushed: true }
+        );
+        // коробка ушла с цели на пол, а под игроком — цель
+        let p = s.player();
+        assert_eq!(s.get(p.0 as isize, p.1 as isize), Some(Tile::PlayerOnGoal));
+    }
+
+    #[test]
+    fn undo_push_off_goal_restores_box_on_goal() {
+        // @*  → шаг вправо (толчок) → undo → должно вернуться ровно @*
+        let mut s = State::parse(include_str!("../tests/07_push_off_goal.txt")).unwrap();
+        let before: Vec<_> = s.tiles().collect();
+        let p_before = s.player();
+
+        s.step(Direction::Right);
+        s.undo_step(Direction::Right, true);
+
+        assert_eq!(s.player(), p_before);
+        assert_eq!(s.tiles().collect::<Vec<_>>(), before);
+    }
+    #[test]
+    fn undo_simple_move_restores_state() {
+        let mut s = State::parse(include_str!("../tests/01.txt")).unwrap();
+        let before: Vec<_> = s.tiles().collect();
+        let p_before = s.player();
+
+        s.step(Direction::Right);
+        s.undo_step(Direction::Right, false);
+
+        assert_eq!(s.player(), p_before);
+        assert_eq!(s.tiles().collect::<Vec<_>>(), before);
+    }
+
+    #[test]
+    fn undo_push_from_goal_restores_box_on_goal() {
+        // #####
+        // #@* #
+        // # $.#   ← вторая коробка и цель для валидности
+        // #####
+        // Игрок на Floor, коробка на Goal (*).
+        let mut s = State::parse(include_str!("../tests/07b_push_from_goal.txt")).unwrap();
+        let before: Vec<_> = s.tiles().collect();
+        let p_before = s.player();
+
+        s.step(Direction::Right); // pushed = true
+        s.undo_step(Direction::Right, true);
+
+        assert_eq!(s.player(), p_before);
+        assert_eq!(s.tiles().collect::<Vec<_>>(), before);
+    }
+    #[test]
+    fn step_off_the_edge_is_blocked() {
+        // Уровень без стены справа: игрок в правом столбце
+        let mut s = State::parse(include_str!("../tests/08_edge.txt")).unwrap();
+        assert_eq!(s.step(Direction::Right), StepOutcome::Blocked);
+    }
+    #[test]
+    fn solved_when_all_boxes_on_goals() {
+        let s = State::parse(include_str!("../tests/09_solved.txt")).unwrap();
+        assert!(s.is_solved());
+    }
+
+    #[test]
+    fn not_solved_with_box_on_floor() {
+        let s = State::parse(include_str!("../tests/10_not_solved_and_last_push.txt")).unwrap();
+        assert!(!s.is_solved());
+    }
+
+    #[test]
+    fn solved_true_right_after_last_push() {
+        let mut s = State::parse(include_str!("../tests/10_not_solved_and_last_push.txt")).unwrap();
+        assert!(!s.is_solved());
+        s.step(Direction::Right);
+        assert!(s.is_solved());
+    }
+
+    #[test]
+    fn parse_no_player() {
+        let err = State::parse("#####\n# $.#\n#####").unwrap_err();
+        assert!(matches!(err, ErrorKind::NoPlayer));
+    }
+
+    #[test]
+    fn parse_multiple_players() {
+        let err = State::parse("#####\n#+$@#\n#####").unwrap_err();
+        assert!(matches!(err, ErrorKind::MultiplePlayers { count: 2 }));
+    }
+
+    #[test]
+    fn parse_no_boxes() {
+        let err = State::parse("#####\n# @.#\n#####").unwrap_err();
+        assert!(matches!(err, ErrorKind::NoBoxes));
+    }
+
+    #[test]
+    fn parse_box_goal_mismatch() {
+        let err = State::parse("#####\n#@$.#\n# . #\n#####").unwrap_err();
+        assert!(matches!(
+            err,
+            ErrorKind::BoxGoalMismatch { boxes: 1, goals: 2 }
+        ));
+    }
+
+    #[test]
+    fn parse_size_mismatch() {
+        let err = State::parse("####\n#@$.\n#####").unwrap_err();
+        assert!(matches!(err, ErrorKind::SizeMismatch { .. }));
+    }
+
+    #[test]
+    fn parse_invalid_char() {
+        let err = State::parse("#####\n#@X.#\n#####").unwrap_err();
+        assert!(matches!(
+            err,
+            ErrorKind::InvalidChar {
+                row: 1,
+                col: 2,
+                ch: 'X',
+            }
+        ));
+    }
+}
