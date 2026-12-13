@@ -1,0 +1,439 @@
+// src/game/xml.rs
+// Разбор XML-файла с уровнями
+
+use quick_xml::Reader;
+use quick_xml::errors::Error as XmlError;
+use quick_xml::events::Event;
+
+use crate::game::level::{LevelError, LevelMetadata, LevelSet};
+use crate::game::state::State;
+
+#[derive(Clone, Copy, PartialEq)]
+enum MetaTag {
+    Title,
+    Description,
+    Email,
+    Author,
+}
+
+#[derive(Debug)]
+pub enum ParseXmlError {
+    Xml(XmlError),
+    Level(LevelError),
+    LevelMismatch {
+        level_index: usize,
+        name: String,
+        current: usize,
+        expected: usize,
+    },
+}
+
+impl std::fmt::Display for ParseXmlError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ParseXmlError::Xml(e) => write!(f, "Ошибка структуры XML: {e}"),
+            ParseXmlError::Level(e) => write!(f, "{e}"),
+            ParseXmlError::LevelMismatch {
+                level_index,
+                name,
+                current,
+                expected,
+            } => {
+                write!(
+                    f,
+                    "Уровень {level_index} ({name}): размер {current} != {expected}"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for ParseXmlError {}
+
+impl From<LevelError> for ParseXmlError {
+    fn from(e: LevelError) -> Self {
+        ParseXmlError::Level(e)
+    }
+}
+
+impl From<XmlError> for ParseXmlError {
+    fn from(e: XmlError) -> Self {
+        ParseXmlError::Xml(e)
+    }
+}
+
+/// Один проход по XML. Собирает метаданные и уровни в `set`,
+/// все ошибки — в `errors`. Не останавливается на первой ошибке.
+fn scan_xml(text: &str, set: &mut LevelSet, errors: &mut Vec<ParseXmlError>) {
+    let mut reader = Reader::from_str(text);
+    reader.config_mut().trim_text(false);
+
+    let mut index = 0usize;
+
+    // состояние «внутри <Level>»
+    let mut in_level = false;
+    let mut declared_width: Option<usize> = None;
+    let mut declared_height: Option<usize> = None;
+    let mut lines: Vec<String> = Vec::new();
+    let mut in_l = false;
+    let mut current_l = String::new();
+
+    // состояние «внутри <Title>/<Description>/<Email>/<Author>»
+    let mut current_tag: Option<MetaTag> = None;
+
+    // true, если текущий уровень уже «сломан» (например, State::parse вернул ошибку).
+    // Нужно, чтобы не пытаться добавить его в set.levels в Event::End(Level).
+    let mut level_failed = false;
+
+    loop {
+        match reader.read_event() {
+            // XmlError фатален: продолжать чтение потока бессмысленно.
+            // Складываем ошибку и выходим из цикла.
+            Err(e) => {
+                errors.push(ParseXmlError::Xml(e));
+                return;
+            }
+            Ok(Event::Eof) => break,
+
+            Ok(Event::Start(e)) => {
+                let name = e.name();
+                match name.as_ref() {
+                    b"Title" => current_tag = Some(MetaTag::Title),
+                    b"Description" => current_tag = Some(MetaTag::Description),
+                    b"Email" => current_tag = Some(MetaTag::Email),
+                    b"Author" => current_tag = Some(MetaTag::Author),
+                    b"Level" => {
+                        in_level = true;
+                        level_failed = false;
+                        index += 1;
+                        declared_width = None;
+                        declared_height = None;
+                        lines.clear();
+                        for attr in e.attributes().flatten() {
+                            let key = attr.key.as_ref();
+                            let val = attr.unescape_value().unwrap_or_default();
+                            match key {
+                                b"Width" => declared_width = val.parse().ok(),
+                                b"Height" => declared_height = val.parse().ok(),
+                                _ => {}
+                            }
+                        }
+                    }
+                    b"L" if in_level => {
+                        in_l = true;
+                        current_l.clear();
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::Text(t)) if in_l => match t.unescape() {
+                Ok(s) => current_l.push_str(&s),
+                Err(e) => errors.push(ParseXmlError::Xml(e)),
+            },
+            Ok(Event::Text(t)) if current_tag.is_some() => match t.unescape() {
+                Ok(s) => {
+                    let text = s.into_owned();
+                    match current_tag.unwrap() {
+                        MetaTag::Title => set.metadata.insert("Title", text),
+                        MetaTag::Description => set.metadata.insert("Description", text),
+                        MetaTag::Email => set.metadata.insert("Email", text),
+                        MetaTag::Author => set.metadata.insert("Author", text),
+                    }
+                }
+                Err(e) => errors.push(ParseXmlError::Xml(e)),
+            },
+            Ok(Event::End(e)) => match e.name().as_ref() {
+                b"Title" | b"Description" | b"Email" | b"Author" => {
+                    current_tag = None;
+                }
+                b"L" if in_l => {
+                    in_l = false;
+                    lines.push(std::mem::take(&mut current_l));
+                }
+                b"Level" if in_level => {
+                    in_level = false;
+
+                    // 1) сверка с объявленными размерами
+                    if let Some(h) = declared_height
+                        && h != lines.len()
+                    {
+                        errors.push(ParseXmlError::LevelMismatch {
+                            level_index: index,
+                            name: "height".into(),
+                            current: lines.len(),
+                            expected: h,
+                        });
+                        level_failed = true;
+                    }
+                    let max_w = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+                    if let Some(w) = declared_width
+                        && w != max_w
+                    {
+                        errors.push(ParseXmlError::LevelMismatch {
+                            level_index: index,
+                            name: "width".into(),
+                            current: max_w,
+                            expected: w,
+                        });
+                        level_failed = true;
+                    }
+
+                    // 2) State::parse
+                    let block = lines.join("\n");
+                    match State::parse(&block) {
+                        Ok(state) => {
+                            // добавляем уровень, только если не было LevelMismatch
+                            if !level_failed {
+                                set.levels.push(state);
+                            }
+                        }
+                        Err(kind) => {
+                            errors.push(ParseXmlError::Level(LevelError {
+                                level_index: index,
+                                kind,
+                            }));
+                            level_failed = true;
+                        }
+                    }
+                }
+                _ => {}
+            },
+
+            _ => {}
+        }
+    }
+}
+
+/// Один проход: возвращает и собранный набор, и все ошибки.
+pub(crate) fn scan_xml_levels(text: &str) -> (LevelSet, Vec<ParseXmlError>) {
+    let mut set = LevelSet {
+        metadata: LevelMetadata::new(),
+        levels: Vec::new(),
+    };
+    let mut errors = Vec::new();
+    scan_xml(text, &mut set, &mut errors);
+    (set, errors)
+}
+
+pub(crate) fn parse_xml_levels(text: &str) -> Result<LevelSet, ParseXmlError> {
+    let (set, errors) = scan_xml_levels(text);
+    match errors.into_iter().next() {
+        Some(e) => Err(e),
+        None => Ok(set),
+    }
+}
+
+pub(crate) fn validate_xml_levels(text: &str) -> Vec<ParseXmlError> {
+    scan_xml_levels(text).1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const XML_OK: &str = r#"<?xml version="1.0"?>
+<SokobanLevels>
+  <Title>Test</Title>
+  <Description>Desc</Description>
+  <Author>Author</Author>
+  <Email>a@b.c</Email>
+  <LevelCollection>
+    <Level Id="1" Width="5" Height="5">
+      <L>#####</L>
+      <L>#   #</L>
+      <L># @$#</L>
+      <L>#  .#</L>
+      <L>#####</L>
+    </Level>
+  </LevelCollection>
+</SokobanLevels>"#;
+
+    const XML_TWO_BAD: &str = r#"<?xml version="1.0"?>
+<SokobanLevels>
+  <LevelCollection>
+    <Level Id="1" Width="5" Height="5">
+      <L>#####</L>
+      <L># @$#</L>
+      <L>#  .#</L>
+      <L>#####</L>
+    </Level>
+    <Level Id="2" Width="5" Height="5">
+      <L>#####</L>
+      <L># @X#</L>
+      <L>#####</L>
+    </Level>
+  </LevelCollection>
+</SokobanLevels>"#;
+
+    const XML_HEIGHT_MISMATCH: &str = r#"<?xml version="1.0"?>
+<SokobanLevels>
+  <LevelCollection>
+    <Level Id="1" Width="5" Height="5">
+      <L>#####</L>
+      <L># @$#</L>
+      <L>#  .#</L>
+      <L>#####</L>
+    </Level>
+  </LevelCollection>
+</SokobanLevels>"#;
+
+    const XML_WIDTH_MISMATCH: &str = r#"<?xml version="1.0"?>
+<SokobanLevels>
+  <LevelCollection>
+    <Level Id="1" Width="10" Height="5">
+      <L>#####</L>
+      <L>#   #</L>
+      <L># @$#</L>
+      <L>#  .#</L>
+      <L>#####</L>
+    </Level>
+  </LevelCollection>
+</SokobanLevels>"#;
+
+    // --- parse_xml_levels ---
+
+    #[test]
+    fn parses_ok() {
+        let set = parse_xml_levels(XML_OK).unwrap();
+        assert_eq!(set.metadata.title(), Some("Test"));
+        assert_eq!(set.metadata.description(), Some("Desc"));
+        assert_eq!(set.metadata.author(), Some("Author"));
+        assert_eq!(set.metadata.email(), Some("a@b.c"));
+        assert_eq!(set.levels.len(), 1);
+    }
+
+    #[test]
+    fn parse_returns_first_error() {
+        assert!(parse_xml_levels(XML_TWO_BAD).is_err());
+    }
+
+    #[test]
+    fn parse_ok_has_no_mismatch() {
+        let set = parse_xml_levels(XML_OK).unwrap();
+        assert_eq!(set.levels.len(), 1);
+    }
+
+    // --- validate_xml_levels ---
+
+    #[test]
+    fn validate_collects_all_errors() {
+        let errs = validate_xml_levels(XML_TWO_BAD);
+        assert!(!errs.is_empty());
+        // первый уровень: height 5 != 4
+        // второй уровень: height 5 != 3 + InvalidChar('X')
+        assert!(
+            errs.iter().any(
+                |e| matches!(e, ParseXmlError::LevelMismatch { name, .. } if name == "height")
+            )
+        );
+        assert!(errs.iter().any(|e| matches!(e, ParseXmlError::Level(_))));
+    }
+
+    #[test]
+    fn validate_ok_is_empty() {
+        assert!(validate_xml_levels(XML_OK).is_empty());
+    }
+
+    #[test]
+    fn validate_reports_height_mismatch() {
+        let errs = validate_xml_levels(XML_HEIGHT_MISMATCH);
+        assert_eq!(errs.len(), 1);
+        match &errs[0] {
+            ParseXmlError::LevelMismatch {
+                level_index,
+                name,
+                current,
+                expected,
+            } => {
+                assert_eq!(*level_index, 1);
+                assert_eq!(name, "height");
+                assert_eq!(*current, 4);
+                assert_eq!(*expected, 5);
+            }
+            other => panic!("ожидали LevelMismatch, получили {other:?}"),
+        }
+    }
+
+    #[test]
+    fn validate_reports_width_mismatch() {
+        let errs = validate_xml_levels(XML_WIDTH_MISMATCH);
+        assert_eq!(errs.len(), 1);
+        match &errs[0] {
+            ParseXmlError::LevelMismatch {
+                name,
+                current,
+                expected,
+                ..
+            } => {
+                assert_eq!(name, "width");
+                assert_eq!(*current, 5);
+                assert_eq!(*expected, 10);
+            }
+            other => panic!("ожидали LevelMismatch, получили {other:?}"),
+        }
+    }
+
+    // --- scan_xml_levels ---
+
+    #[test]
+    fn scan_collects_levels_and_no_errors() {
+        let (set, errors) = scan_xml_levels(XML_OK);
+        assert_eq!(set.levels.len(), 1);
+        assert!(errors.is_empty());
+    }
+
+    #[test]
+    fn scan_collects_all_errors_and_valid_levels() {
+        let (set, errors) = scan_xml_levels(XML_TWO_BAD);
+        // первый уровень битый по height, второй — по height + InvalidChar
+        // set.levels может быть пустым (оба битые)
+        assert!(errors.len() >= 2);
+        assert!(errors.iter().any(|e| matches!(e, ParseXmlError::Level(_))));
+        assert!(
+            errors
+                .iter()
+                .any(|e| matches!(e, ParseXmlError::LevelMismatch { .. }))
+        );
+        let _ = set;
+    }
+
+    #[test]
+    fn scan_does_not_stop_on_error() {
+        let (_, errors) = scan_xml_levels(XML_TWO_BAD);
+        // ошибки есть и для уровня 1, и для уровня 2
+        let has_level1 = errors.iter().any(|e| match e {
+            ParseXmlError::LevelMismatch { level_index, .. } => *level_index == 1,
+            ParseXmlError::Level(LevelError { level_index, .. }) => *level_index == 1,
+            _ => false,
+        });
+        let has_level2 = errors.iter().any(|e| match e {
+            ParseXmlError::LevelMismatch { level_index, .. } => *level_index == 2,
+            ParseXmlError::Level(LevelError { level_index, .. }) => *level_index == 2,
+            _ => false,
+        });
+        assert!(has_level1 && has_level2, "errors = {errors:?}");
+    }
+
+    #[test]
+    fn parse_and_validate_agree_with_scan() {
+        let (_, scan_errors) = scan_xml_levels(XML_TWO_BAD);
+        let validate_errors = validate_xml_levels(XML_TWO_BAD);
+        assert_eq!(scan_errors.len(), validate_errors.len());
+    }
+
+    // --- XML-структура ---
+
+    #[test]
+    fn broken_xml_yields_xml_error() {
+        let text = "<?xml version=\"1.0\"?><SokobanLevels><Level></SokobanLevels>";
+        let errs = validate_xml_levels(text);
+        assert!(errs.iter().any(|e| matches!(e, ParseXmlError::Xml(_))));
+    }
+
+    #[test]
+    fn empty_xml_yields_no_levels() {
+        let (set, errors) = scan_xml_levels("<?xml version=\"1.0\"?><SokobanLevels/>");
+        assert!(set.levels.is_empty());
+        assert!(errors.is_empty());
+    }
+}

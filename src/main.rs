@@ -1,177 +1,225 @@
-mod render;
-use render::render;
-use sokoban::game::{
-    GameSokoban,
-    level::{parse_levels_iter, validate_levels},
-    state::{Direction, State},
-};
-use std::io::{self, Write};
+mod console;
+use crate::console::{check_levels_file, run_game};
 
-fn check_levels_file(path: &str) -> Result<(), String> {
-    let text =
-        std::fs::read_to_string(path).map_err(|e| format!("не удалось прочитать {path}: {e}"))?;
+fn print_usage() {
+    println!(
+        "\
+sokoban — консольная игра «Sokoban»
 
-    if text.trim().is_empty() {
-        return Err(format!("{path}: файл пуст"));
-    }
+ИСПОЛЬЗОВАНИЕ:
+    sokoban [ОПЦИИ] [ФАЙЛ]
 
-    let errors = validate_levels(&text);
-    if errors.is_empty() {
-        let count = parse_levels_iter(&text).count();
-        println!("{path}: OK, уровней — {count}");
-        return Ok(());
-    }
+АРГУМЕНТЫ:
+    ФАЙЛ            путь к файлу уровней (по умолчанию: levels.txt)
+                    поддерживаются plain-text (.txt) и XML/SLC (.slc, .sok, .xml)
 
-    eprintln!("{path}: найдено ошибок — {}", errors.len());
-    for e in &errors {
-        eprintln!("  • {e}");
-    }
-    Err(format!("{path}: {} ошибок", errors.len()))
+ОПЦИИ:
+    -h, --help      показать эту справку и выйти
+    -V, --version   показать версию и выйти
+    -c, --check     только проверить файл уровней, не запускать игру
+                    (печатает все найденные ошибки)
+
+УПРАВЛЕНИЕ:
+  Латинские буквы:
+    w/a/s/d | W/A/S/D  ход (вверх/влево/вниз/вправо)
+    u               отменить последний ход
+    r               сбросить уровень (restart)
+    q               выход (с подтверждением на уровне)
+
+  Кириллица:
+    ц/ф/ы/в | Ц/Ф/Ы/В  ход (вверх/влево/вниз/вправо)
+    о/О               отменить последний ход
+    р/Р               сбросить уровень (рестарт)
+    й/Й               выход (с подтверждением на уровне)
+
+На экране победы:
+    Enter           следующий уровень
+    q               выход
+
+EOF (Ctrl+D / Ctrl+Z) в любом месте — выход из игры.
+
+СИМВОЛЫ КАРТЫ:
+      #  стена          .  цель            $  коробка
+      *  коробка на цели                 @  игрок
+      +  игрок на цели                   (пробел)  пол
+    Коробок должно быть столько же, сколько целей.
+    Ровно один игрок (@ или +). Сетка может быть неровной —
+    короткие строки дополняются пробелами до максимальной ширины.
+
+ФОРМАТ 1: PLAIN-TEXT (.txt)
+
+    Уровни разделяются пустыми строками. Перед первым уровнем
+    допускается шапка с метаданными — строки вида «Ключ: значение»:
+
+        Title: My Levels
+        Description: A small collection of Sokoban levels
+        Author: John Doe
+        Email: john.doe@example.com
+
+        ####
+        #@$.#
+        ####
+
+    Известные ключи: Title, Description, Author, Email.
+    Остальные строки «Ключ: значение» в шапке сохраняются как есть.
+    Строки «Title: N» между уровнями игнорируются (это разделители).
+
+ФОРМАТ 2: XML / SLC (.slc, .sok, .xml)
+
+    Формат SokobanLevels. Пример:
+
+        <?xml version=\"1.0\" encoding=\"utf-8\"?>
+        <SokobanLevels>
+          <Title>My Levels</Title>
+          <Description>A small collection of Sokoban levels</Description>
+          <Author>John Doe</Author>
+          <Email>john.doe@example.com</Email>
+          <LevelCollection Copyright=\"John Doe\" MaxWidth=\"5\" MaxHeight=\"3\">
+            <Level Id=\"1\" Width=\"5\" Height=\"3\">
+              <L>#####</L>
+              <L>#@$.#</L>
+              <L>#####</L>
+            </Level>
+          </LevelCollection>
+        </SokobanLevels>
+
+    Метаданные: <Title>, <Description>, <Author>, <Email> (на верхнем уровне).
+    Каждый <Level> содержит строки карты в <L>...</L>.
+    Атрибуты Width/Height необязательны, но если заданы — проверяются
+    на совпадение с фактическими размерами (короткие строки
+    дополняются пробелами до Width).
+
+    Формат определяется по содержимому файла (наличию «<?xml»),
+    а не по расширению.
+
+ПРОВЕРКА ФАЙЛА:
+
+    sokoban --check levels.txt
+    sokoban --check levels.slc
+
+    Печатает все ошибки файла (не останавливается на первой):
+    несовпадение коробок и целей, отсутствие/несколько игроков,
+    неизвестные символы, неверные Width/Height в XML и т.п.
+
+ПРИМЕРЫ:
+    sokoban
+    sokoban levels.txt
+    sokoban levels.slc
+    sokoban --check levels.txt
+    sokoban --help"
+    );
 }
 
-fn play_level(name: &str, state: State) -> bool {
-    let mut game = GameSokoban::new(state);
-    let mut messages: Vec<String> = Vec::new();
-
-    loop {
-        print!("\x1B[2J\x1B[1;1H");
-        print!(
-            "{}",
-            render(game.state(), name, game.moves(), game.pushes(), &messages)
-        );
-        io::stdout().flush().unwrap();
-
-        messages.clear(); // очищаем сообщения
-
-        if game.is_solved() {
-            println!(
-                "\n\x1B[32mУровень «{name}» пройден за {} ходов!\x1B[0m",
-                game.moves()
-            );
-            println!("Enter — следующий уровень, q — выход.");
-            print!("> ");
-            io::stdout().flush().unwrap();
-            let mut answer = String::new();
-            io::stdin().read_line(&mut answer).unwrap();
-            return !answer.trim().eq_ignore_ascii_case("q");
-        }
-
-        print!("\n> ");
-        io::stdout().flush().unwrap();
-        let mut line = String::new();
-        io::stdin().read_line(&mut line).unwrap();
-
-        for (num, ch) in line.chars().enumerate() {
-            if game.is_solved() {
-                break;
-            }
-            match ch.to_ascii_lowercase() {
-                'w' => {
-                    if !game.step(Direction::Up) {
-                        messages.push(format!(
-                            "Итерация №{}: Невозможно сделать ход вверх",
-                            num + 1,
-                        ));
-                    }
-                }
-                's' => {
-                    if !game.step(Direction::Down) {
-                        messages.push(format!(
-                            "Итерация №{}: Невозможно сделать ход вниз",
-                            num + 1,
-                        ));
-                    }
-                }
-                'a' => {
-                    if !game.step(Direction::Left) {
-                        messages.push(format!(
-                            "Итерация №{}: Невозможно сделать ход влево",
-                            num + 1,
-                        ));
-                    }
-                }
-                'd' => {
-                    if !game.step(Direction::Right) {
-                        messages.push(format!(
-                            "Итерация №{}: Невозможно сделать ход вправо",
-                            num + 1,
-                        ));
-                    }
-                }
-                'u' => {
-                    if game.undo() {
-                        messages.push(format!("Итерация №{}: Отменён последний ход", num + 1));
-                    } else {
-                        messages.push(format!("Итерация №{}: Невозможно отменить ход", num + 1));
-                    };
-                }
-                'r' => {
-                    game.reset();
-                    messages.push(format!("Итерация №{}: Игра сброшена", num + 1));
-                }
-                'q' => {
-                    print!("Вы действительно хотите выйти? (y/n): ");
-                    io::stdout().flush().unwrap();
-                    let mut line_y_n = String::new();
-                    io::stdin().read_line(&mut line_y_n).unwrap();
-
-                    let response = line_y_n.trim();
-                    if response.eq_ignore_ascii_case("y") {
-                        return false; // Пользователь выбрал выход
-                    }
-                    break; // Пользователь решил продолжить игру
-                }
-                other if !other.is_whitespace() => {
-                    messages.push(format!(
-                        "Итерация №{}: Неизвестная команда «{other}»",
-                        num + 1,
-                    ));
-                }
-                _ => {}
-            }
-        }
-    }
+#[derive(Debug, PartialEq)]
+enum Cli {
+    Help,
+    Version,
+    Run { path: String, check: bool },
+    Error(String),
 }
 
-fn run_game(path: &str) {
-    if let Err(e) = check_levels_file(path) {
-        eprintln!("{e}");
-        std::process::exit(1);
-    }
-    let text = std::fs::read_to_string(path).expect("на прошлом этапе уже проверили файл");
-    let levels = parse_levels_iter(&text);
-    for (number, res) in levels.enumerate() {
-        match res {
-            Ok(state) => {
-                if !play_level(&format!("Уровень {}", number + 1), state) {
-                    return;
+fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Cli {
+    let mut path: Option<String> = None;
+    let mut check = false;
+    for arg in args {
+        match arg.as_str() {
+            "-h" | "--help" => return Cli::Help,
+            "-V" | "--version" => return Cli::Version,
+            "-C" | "--check" => check = true,
+            s if s.starts_with('-') => return Cli::Error(format!("неизвестный флаг `{s}`")),
+            s => {
+                if path.is_some() {
+                    return Cli::Error(format!("лишний аргумент `{s}`"));
                 }
-            }
-            Err(e) => {
-                eprintln!("Не удалось считать уровень {} по причине: {e}", number + 1);
-                std::process::exit(1);
+                path = Some(s.to_string());
             }
         }
     }
-    println!("Все уровни пройдены!");
+    Cli::Run {
+        path: path.unwrap_or_else(|| "levels.txt".into()),
+        check,
+    }
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    match args.get(1).map(String::as_str) {
-        Some("check") => {
-            let path = args.get(2).map(String::as_str).unwrap_or("levels.txt");
-            if let Err(e) = check_levels_file(path) {
+    match parse_args(std::env::args().skip(1)) {
+        Cli::Help => {
+            print_usage();
+        }
+        Cli::Version => {
+            println!("sokoban {}", env!("CARGO_PKG_VERSION"));
+        }
+        Cli::Error(msg) => {
+            eprintln!("sokoban: {msg}");
+            eprintln!("Попробуйте `sokoban --help`.");
+            std::process::exit(2);
+        }
+        Cli::Run { path, check } => {
+            if check {
+                if let Err(e) = check_levels_file(&path) {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+                println!("Файл уровней корректен.");
+            } else if let Err(e) = run_game(&path) {
                 eprintln!("{e}");
                 std::process::exit(1);
             }
         }
-        Some(path) => {
-            run_game(path);
-        }
-        _ => {
-            // обычный запуск игры
-            run_game("levels.txt");
-        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(xs: &[&str]) -> Vec<String> {
+        xs.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn help_short_and_long() {
+        assert_eq!(parse_args(args(&["-h"])), Cli::Help);
+        assert_eq!(parse_args(args(&["--help"])), Cli::Help);
+    }
+
+    #[test]
+    fn version() {
+        assert_eq!(parse_args(args(&["--version"])), Cli::Version);
+    }
+
+    #[test]
+    fn default_path() {
+        assert_eq!(
+            parse_args(args(&[])),
+            Cli::Run {
+                path: "levels.txt".into(),
+                check: false
+            }
+        );
+    }
+
+    #[test]
+    fn explicit_path() {
+        assert_eq!(
+            parse_args(args(&["my.txt"])),
+            Cli::Run {
+                path: "my.txt".into(),
+                check: false
+            }
+        );
+    }
+
+    #[test]
+    fn unknown_flag_is_error() {
+        assert!(matches!(parse_args(args(&["--nope"])), Cli::Error(_)));
+    }
+
+    #[test]
+    fn extra_arg_is_error() {
+        assert!(matches!(
+            parse_args(args(&["a.txt", "b.txt"])),
+            Cli::Error(_)
+        ));
     }
 }

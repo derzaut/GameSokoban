@@ -17,17 +17,29 @@ fn colored(t: Tile) -> String {
     }
 }
 
-pub fn render(
-    state: &State,
-    name: &str,
-    moves: usize,
-    pushes: usize,
-    messages: &[String],
-) -> String {
+pub struct RenderParams<'a> {
+    pub name: &'a str,
+    pub moves: usize,
+    pub pushes: usize,
+    pub messages: Vec<String>,
+}
+
+impl<'a> RenderParams<'a> {
+    pub fn new(name: &'a str) -> Self {
+        Self {
+            name,
+            moves: 0,
+            pushes: 0,
+            messages: vec![],
+        }
+    }
+}
+
+pub fn render(state: &State, params: &RenderParams) -> String {
     let mut out = String::new();
 
     // Заголовок
-    out.push_str(&format!("{name}\n"));
+    out.push_str(&format!("{}\n", params.name));
 
     // Легенда
     out.push_str(&format!(
@@ -50,11 +62,14 @@ pub fn render(
     }
 
     // Статус
-    out.push_str(&format!("\nХодов — {moves}, Толканий — {pushes}\n"));
+    out.push_str(&format!(
+        "\nХодов — {0}, Толканий — {1}\n",
+        params.moves, params.pushes
+    ));
     out.push_str("w/a/s/d — ход, u — отмена, r — заново, q — выход\n\n");
-    if !messages.is_empty() {
+    if !params.messages.is_empty() {
         out.push('\n');
-        for m in messages {
+        for m in &params.messages {
             out.push_str(&format!("  • {m}\n"));
         }
     }

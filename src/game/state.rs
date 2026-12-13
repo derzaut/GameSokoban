@@ -6,7 +6,7 @@ pub enum TileError {
 impl std::fmt::Display for TileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            TileError::InvalidChar(c) => write!(f, "неизвестный символ '{c:?}'"),
+            TileError::InvalidChar(c) => write!(f, "неизвестный символ '{c}'"),
         }
     }
 }
@@ -77,9 +77,27 @@ impl Direction {
             Direction::Right => Direction::Left,
         }
     }
+    pub fn from_char(c: char) -> Option<Direction> {
+        match c {
+            'a' | 'A' | 'ф' | 'Ф' => Some(Direction::Left),
+            'd' | 'D' | 'в' | 'В' => Some(Direction::Right),
+            'w' | 'W' | 'ц' | 'Ц' => Some(Direction::Up),
+            's' | 'S' | 'ы' | 'Ы' => Some(Direction::Down),
+            _ => None,
+        }
+    }
+
+    pub fn name_ru(self) -> &'static str {
+        match self {
+            Direction::Up => "вверх",
+            Direction::Down => "вниз",
+            Direction::Left => "влево",
+            Direction::Right => "вправо",
+        }
+    }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum ErrorKind {
     NoPlayer,
     MultiplePlayers {
@@ -90,14 +108,10 @@ pub enum ErrorKind {
         boxes: usize,
         goals: usize,
     },
-    SizeMismatch {
-        initial_width: usize,
-        current_width: usize,
-    },
-    InvalidChar {
+    Tile {
+        error: TileError,
         row: usize,
         col: usize,
-        ch: char,
     },
 }
 
@@ -110,18 +124,21 @@ impl std::fmt::Display for ErrorKind {
             ErrorKind::BoxGoalMismatch { boxes, goals } => {
                 write!(f, "коробок {boxes}, целей {goals} — не совпадает")
             }
-            ErrorKind::SizeMismatch {
-                initial_width,
-                current_width,
-            } => write!(f, "ширина {current_width}, должна быть {initial_width}"),
-            ErrorKind::InvalidChar { row, col, ch } => {
-                write!(f, "символ {ch:?} в строке {row}, колонке {col}")
+            ErrorKind::Tile { error, row, col } => {
+                write!(f, "строка {row}, столбец {col}: {error}",)
             }
         }
     }
 }
 
-impl std::error::Error for ErrorKind {}
+impl std::error::Error for ErrorKind {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            ErrorKind::Tile { error, .. } => Some(error),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepOutcome {
@@ -143,48 +160,53 @@ impl StepOutcome {
 
 #[derive(Debug, Clone)]
 pub struct State {
-    grid: Vec<Vec<Tile>>,
+    grid: Vec<Tile>,
+    width: usize,
+    height: usize,
     player: (usize, usize),
 }
 
 impl State {
     pub(crate) fn parse(text: &str) -> Result<State, ErrorKind> {
-        let mut grid = Vec::new();
+        let lines: Vec<&str> = text.lines().collect();
+        if lines.is_empty() {
+            return Err(ErrorKind::NoPlayer);
+        }
+
+        // ширина = максимум по всем строкам (ведущие/хвостовые пробелы значимы)
+        let width = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+        let height = lines.len();
+
+        let mut grid = Vec::with_capacity(width * height);
         let mut player: Option<(usize, usize)> = None;
-        let mut initial_width = 0;
         let mut player_count = 0;
         let mut box_count = 0;
         let mut goal_count = 0;
-        for (r, line) in text.lines().enumerate() {
-            if r == 0 {
-                initial_width = line.chars().count();
-            } else if line.chars().count() != initial_width {
-                return Err(ErrorKind::SizeMismatch {
-                    initial_width,
-                    current_width: line.len(),
-                });
-            }
-            let mut row = Vec::new();
-            for (c, ch) in line.chars().enumerate() {
-                let tile = Tile::from_char(ch).map_err(|_| ErrorKind::InvalidChar {
-                    row: r,
-                    col: c,
-                    ch,
-                })?;
+
+        for (row, line) in lines.iter().enumerate() {
+            let mut col = 0;
+            for ch in line.chars() {
+                let tile =
+                    Tile::from_char(ch).map_err(|error| ErrorKind::Tile { error, row, col })?;
                 if ch == '$' || ch == '*' {
                     box_count += 1;
                 }
                 if ch == '@' || ch == '+' {
-                    player = Some((r, c));
+                    player = Some((row, col));
                     player_count += 1;
                 }
                 if ch == '.' || ch == '*' || ch == '+' {
                     goal_count += 1;
                 }
-                row.push(tile);
+                grid.push(tile);
+                col += 1;
             }
-            grid.push(row);
+            // паддинг справа пробелами (Floor)
+            for _ in col..width {
+                grid.push(Tile::Floor);
+            }
         }
+
         if box_count == 0 {
             return Err(ErrorKind::NoBoxes);
         } else if box_count != goal_count {
@@ -202,17 +224,29 @@ impl State {
             }
             Some(p) => p,
         };
-        Ok(State { grid, player })
+        Ok(State {
+            grid,
+            width,
+            height,
+            player,
+        })
     }
 
     // Безопасное обращение по координатам: за границей поля — None.
     // Это как раз Option в действии: выход за край = нет клетки.
     fn get(&self, r: isize, c: isize) -> Option<Tile> {
-        self.grid.get(r as usize)?.get(c as usize).copied()
+        if r < 0 || c < 0 || r >= self.height as isize || c >= self.width as isize {
+            return None;
+        }
+        Some(self.grid[r as usize * self.width + c as usize])
     }
 
     fn set(&mut self, r: usize, c: usize, t: Tile) {
-        self.grid[r][c] = t;
+        self.grid[r * self.width + c] = t;
+    }
+
+    pub fn row(&self, r: usize) -> &[Tile] {
+        &self.grid[r * self.width..(r + 1) * self.width]
     }
 
     // Один шаг. Возвращает StepOutcome, который говорит о результате.
@@ -338,15 +372,15 @@ impl State {
 
     // Получение всех клеток поля.
     pub fn tiles(&self) -> impl Iterator<Item = Tile> + '_ {
-        self.grid.iter().flatten().copied()
+        self.grid.iter().copied()
     }
 
     /// Ширина/высота — часто нужны рендеру для отступов/центрирования.
     pub fn width(&self) -> usize {
-        self.grid.first().map_or(0, |r| r.len())
+        self.width
     }
     pub fn height(&self) -> usize {
-        self.grid.len()
+        self.height
     }
 
     /// Позиция игрока — если рендер захочет подсветить.
@@ -485,6 +519,19 @@ mod tests {
         assert_eq!(s.tiles().collect::<Vec<_>>(), before);
     }
     #[test]
+    fn undo_push_from_goal_tp_goal_restores_player_on_goal() {
+        let mut s = State::parse(include_str!("../tests/11_push_from_goal_to_goal.txt")).unwrap();
+        let before: Vec<_> = s.tiles().collect();
+        let p_before = s.player();
+        s.step(Direction::Right); // pushed = true
+        assert_eq!(s.get(1, 1), Some(Tile::Floor));
+        assert_eq!(s.get(1, 2), Some(Tile::PlayerOnGoal));
+        assert_eq!(s.get(1, 3), Some(Tile::BoxOnGoal));
+        s.undo_step(Direction::Right, true);
+        assert_eq!(s.player(), p_before);
+        assert_eq!(s.tiles().collect::<Vec<_>>(), before);
+    }
+    #[test]
     fn step_off_the_edge_is_blocked() {
         // Уровень без стены справа: игрок в правом столбце
         let mut s = State::parse(include_str!("../tests/08_edge.txt")).unwrap();
@@ -538,9 +585,9 @@ mod tests {
     }
 
     #[test]
-    fn parse_size_mismatch() {
-        let err = State::parse("####\n#@$.\n#####").unwrap_err();
-        assert!(matches!(err, ErrorKind::SizeMismatch { .. }));
+    fn parse_padding_spaces() {
+        let s = State::parse("####\n#@$.\n#####").unwrap();
+        assert_eq!(s.width(), 5);
     }
 
     #[test]
@@ -548,10 +595,10 @@ mod tests {
         let err = State::parse("#####\n#@X.#\n#####").unwrap_err();
         assert!(matches!(
             err,
-            ErrorKind::InvalidChar {
+            ErrorKind::Tile {
+                error: TileError::InvalidChar('X'),
                 row: 1,
                 col: 2,
-                ch: 'X',
             }
         ));
     }
