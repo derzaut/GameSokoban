@@ -86,6 +86,11 @@ impl Direction {
             _ => None,
         }
     }
+    pub fn all_chars() -> &'static [char; 16] {
+        &[
+            'a', 'A', 'ф', 'Ф', 'd', 'D', 'в', 'В', 'w', 'W', 'ц', 'Ц', 's', 'S', 'ы', 'Ы',
+        ]
+    }
 
     pub fn name_ru(self) -> &'static str {
         match self {
@@ -386,6 +391,16 @@ impl State {
     /// Позиция игрока — если рендер захочет подсветить.
     pub fn player(&self) -> (usize, usize) {
         self.player
+    }
+
+    /// Перезапись состояния из другого.
+    /// Используется при рестарте уровня.
+    pub(crate) fn overwrite_from(&mut self, other: &State) {
+        debug_assert_eq!(self.grid.len(), other.grid.len());
+        self.grid.copy_from_slice(&other.grid);
+        self.width = other.width;
+        self.height = other.height;
+        self.player = other.player;
     }
 }
 #[cfg(test)]

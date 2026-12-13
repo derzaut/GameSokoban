@@ -223,6 +223,7 @@ pub(crate) fn parse_xml_levels(text: &str) -> Result<LevelSet, ParseXmlError> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn validate_xml_levels(text: &str) -> Vec<ParseXmlError> {
     scan_xml_levels(text).1
 }
@@ -385,8 +386,6 @@ mod tests {
     #[test]
     fn scan_collects_all_errors_and_valid_levels() {
         let (set, errors) = scan_xml_levels(XML_TWO_BAD);
-        // первый уровень битый по height, второй — по height + InvalidChar
-        // set.levels может быть пустым (оба битые)
         assert!(errors.len() >= 2);
         assert!(errors.iter().any(|e| matches!(e, ParseXmlError::Level(_))));
         assert!(
@@ -394,7 +393,7 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, ParseXmlError::LevelMismatch { .. }))
         );
-        let _ = set;
+        assert!(set.levels.is_empty())
     }
 
     #[test]

@@ -103,7 +103,7 @@ pub fn load_levels(path: &str) -> Result<LevelSet, LoadError> {
 }
 
 pub fn load_levels_from_str(text: &str) -> Result<LevelSet, LoadError> {
-    if looks_like_xml(&text) {
+    if looks_like_xml(text) {
         Ok(parse_xml_levels(text)?)
     } else {
         Ok(parse_plain_levels(text)?)

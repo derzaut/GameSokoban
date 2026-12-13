@@ -88,11 +88,15 @@ fn play_level(name: &str, state: State) -> bool {
                 "\n\x1B[32mУровень «{name}» пройден за {} ходов!\x1B[0m",
                 game.moves()
             );
-            println!("Enter — следующий уровень, q — выход.");
+            println!("Enter — следующий уровень, r — сброс уровня, q — выход.");
             print!("> ");
             io::stdout().flush().unwrap();
             match read_command() {
-                Some(answer) if answer.trim().eq_ignore_ascii_case("q") => return false,
+                Some(answer) if matches!(answer.trim(), "q" | "Q" | "й" | "Й") => return false,
+                ome(answer) if matches!(answer.trim(), "r" | "R" | "р" | "Р") => {
+                    game.reset();
+                    continue;
+                }
                 Some(_) => return true,
                 None => return false,
             };
@@ -141,7 +145,12 @@ fn play_level(name: &str, state: State) -> bool {
                         print!("Вы действительно хотите выйти? (y/n): ");
                         io::stdout().flush().unwrap();
                         match read_command() {
-                            Some(answer) if answer.trim().eq_ignore_ascii_case("y") => {
+                            Some(answer)
+                                if {
+                                    let a = &answer.trim().to_lowercase();
+                                    a.eq_ignore_ascii_case("y") || a.eq_ignore_ascii_case("д")
+                                } =>
+                            {
                                 return false;
                             }
                             Some(_) => break,

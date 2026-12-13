@@ -109,7 +109,7 @@ impl<'a> Iterator for LevelIter<'a> {
 }
 
 /// Ленивый парсер уровней.
-#[expect(dead_code)]
+#[cfg(test)]
 pub fn parse_levels_iter(text: &str) -> LevelIter<'_> {
     LevelIter::new(text)
 }
@@ -125,6 +125,8 @@ pub fn scan_plain_levels(text: &str) -> (LevelSet, Vec<LevelError>) {
             Err(e) => errors.push(e),
         }
     }
+    // metadata() возвращает ссылку; LevelSet нужно владение.
+    // Метаданных мало (4 поля), clone() дешевле, чем усложнять API.
     let set = LevelSet {
         metadata: it.metadata().clone(),
         levels,
@@ -140,7 +142,7 @@ pub fn parse_plain_levels(text: &str) -> Result<LevelSet, LevelError> {
     }
 }
 
-#[expect(dead_code)]
+#[cfg(test)]
 pub fn validate_levels(text: &str) -> Vec<LevelError> {
     scan_plain_levels(text).1
 }

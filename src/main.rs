@@ -15,7 +15,7 @@ sokoban — консольная игра «Sokoban»
 
 ОПЦИИ:
     -h, --help      показать эту справку и выйти
-    -V, --version   показать версию и выйти
+    -v, --version   показать версию и выйти
     -c, --check     только проверить файл уровней, не запускать игру
                     (печатает все найденные ошибки)
 
@@ -124,8 +124,8 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Cli {
     for arg in args {
         match arg.as_str() {
             "-h" | "--help" => return Cli::Help,
-            "-V" | "--version" => return Cli::Version,
-            "-C" | "--check" => check = true,
+            "-v" | "--version" => return Cli::Version,
+            "-c" | "--check" => check = true,
             s if s.starts_with('-') => return Cli::Error(format!("неизвестный флаг `{s}`")),
             s => {
                 if path.is_some() {
@@ -206,6 +206,28 @@ mod tests {
             Cli::Run {
                 path: "my.txt".into(),
                 check: false
+            }
+        );
+    }
+
+    #[test]
+    fn default_path_check() {
+        assert_eq!(
+            parse_args(args(&["--check"])),
+            Cli::Run {
+                path: "levels.txt".into(),
+                check: true
+            }
+        );
+    }
+
+    #[test]
+    fn explicit_path_check() {
+        assert_eq!(
+            parse_args(args(&["my.txt", "--check"])),
+            Cli::Run {
+                path: "my.txt".into(),
+                check: true
             }
         );
     }

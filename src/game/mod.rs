@@ -14,8 +14,8 @@ pub struct GameSokoban {
 impl GameSokoban {
     pub fn new(initial: State) -> Self {
         Self {
-            state: initial.clone(),
-            initial,
+            state: initial.clone(), // создание клона для игры
+            initial,                // сохранение начального состояния для reset()
             history: Vec::new(),
         }
     }
@@ -51,7 +51,7 @@ impl GameSokoban {
     }
 
     pub fn reset(&mut self) {
-        self.state = self.initial.clone();
+        self.state.overwrite_from(&self.initial); // перезапись состояния до начального без аллокации
         self.history.clear();
     }
 
