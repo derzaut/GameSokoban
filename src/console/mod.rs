@@ -93,7 +93,7 @@ fn play_level(name: &str, state: State) -> bool {
             io::stdout().flush().unwrap();
             match read_command() {
                 Some(answer) if matches!(answer.trim(), "q" | "Q" | "й" | "Й") => return false,
-                ome(answer) if matches!(answer.trim(), "r" | "R" | "р" | "Р") => {
+                Some(answer) if matches!(answer.trim(), "r" | "R" | "р" | "Р") => {
                     game.reset();
                     continue;
                 }
@@ -145,12 +145,7 @@ fn play_level(name: &str, state: State) -> bool {
                         print!("Вы действительно хотите выйти? (y/n): ");
                         io::stdout().flush().unwrap();
                         match read_command() {
-                            Some(answer)
-                                if {
-                                    let a = &answer.trim().to_lowercase();
-                                    a.eq_ignore_ascii_case("y") || a.eq_ignore_ascii_case("д")
-                                } =>
-                            {
+                            Some(answer) if matches!(answer.trim(), "y" | "Y" | "д" | "Д") => {
                                 return false;
                             }
                             Some(_) => break,

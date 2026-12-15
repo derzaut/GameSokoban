@@ -12,4 +12,6 @@ name = "sokoban"
 path = "src/main.rs"
 
 [dependencies]
+ggez = "0.10.0"
+winit = "0.30.13"
 quick-xml = "0.36"

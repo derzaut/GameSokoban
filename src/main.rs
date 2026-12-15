@@ -1,5 +1,7 @@
 mod console;
+mod gui;
 use crate::console::{check_levels_file, run_game};
+use crate::gui::run_game_gui;
 
 fn print_usage() {
     println!(
@@ -18,6 +20,7 @@ sokoban — консольная игра «Sokoban»
     -v, --version   показать версию и выйти
     -c, --check     только проверить файл уровней, не запускать игру
                     (печатает все найденные ошибки)
+    -g, --gui       графический интерфейс (не совместимо с -c(--check))
 
 УПРАВЛЕНИЕ:
   Латинские буквы:
@@ -111,21 +114,30 @@ EOF (Ctrl+D / Ctrl+Z) в любом месте — выход из игры.
 }
 
 #[derive(Debug, PartialEq)]
+enum Mode {
+    Console,
+    Gui,
+    Check,
+}
+
+#[derive(Debug, PartialEq)]
 enum Cli {
     Help,
     Version,
-    Run { path: String, check: bool },
+    Run { path: String, mode: Mode },
     Error(String),
 }
 
 fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Cli {
     let mut path: Option<String> = None;
     let mut check = false;
+    let mut gui = false;
     for arg in args {
         match arg.as_str() {
             "-h" | "--help" => return Cli::Help,
             "-v" | "--version" => return Cli::Version,
             "-c" | "--check" => check = true,
+            "-g" | "--gui" => gui = true, // TODO: gui mode.
             s if s.starts_with('-') => return Cli::Error(format!("неизвестный флаг `{s}`")),
             s => {
                 if path.is_some() {
@@ -135,9 +147,17 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Cli {
             }
         }
     }
+    let mode = match (check, gui) {
+        (true, true) => {
+            return Cli::Error("нельзя использовать опции --check и --gui одновременно".into());
+        }
+        (true, false) => Mode::Check,
+        (false, true) => Mode::Gui,
+        (false, false) => Mode::Console,
+    };
     Cli::Run {
         path: path.unwrap_or_else(|| "levels.txt".into()),
-        check,
+        mode,
     }
 }
 
@@ -154,18 +174,27 @@ fn main() {
             eprintln!("Попробуйте `sokoban --help`.");
             std::process::exit(2);
         }
-        Cli::Run { path, check } => {
-            if check {
+        Cli::Run { path, mode } => match mode {
+            Mode::Console => {
+                if let Err(e) = run_game(&path) {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
+            Mode::Gui => {
+                if let Err(e) = run_game_gui(&path) {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
+            Mode::Check => {
                 if let Err(e) = check_levels_file(&path) {
                     eprintln!("{e}");
                     std::process::exit(1);
                 }
                 println!("Файл уровней корректен.");
-            } else if let Err(e) = run_game(&path) {
-                eprintln!("{e}");
-                std::process::exit(1);
             }
-        }
+        },
     }
 }
 
@@ -194,7 +223,7 @@ mod tests {
             parse_args(args(&[])),
             Cli::Run {
                 path: "levels.txt".into(),
-                check: false
+                mode: Mode::Console,
             }
         );
     }
@@ -205,7 +234,7 @@ mod tests {
             parse_args(args(&["my.txt"])),
             Cli::Run {
                 path: "my.txt".into(),
-                check: false
+                mode: Mode::Console,
             }
         );
     }
@@ -216,7 +245,7 @@ mod tests {
             parse_args(args(&["--check"])),
             Cli::Run {
                 path: "levels.txt".into(),
-                check: true
+                mode: Mode::Check,
             }
         );
     }
@@ -227,9 +256,39 @@ mod tests {
             parse_args(args(&["my.txt", "--check"])),
             Cli::Run {
                 path: "my.txt".into(),
-                check: true
+                mode: Mode::Check,
             }
         );
+    }
+
+    #[test]
+    fn default_path_gui() {
+        assert_eq!(
+            parse_args(args(&["--gui"])),
+            Cli::Run {
+                path: "levels.txt".into(),
+                mode: Mode::Gui,
+            }
+        );
+    }
+
+    #[test]
+    fn explicit_path_gui() {
+        assert_eq!(
+            parse_args(args(&["my.txt", "--gui"])),
+            Cli::Run {
+                path: "my.txt".into(),
+                mode: Mode::Gui,
+            }
+        );
+    }
+
+    #[test]
+    fn use_check_with_gui_error() {
+        assert!(matches!(
+            parse_args(args(&["--check", "--gui"])),
+            Cli::Error(_),
+        ));
     }
 
     #[test]
