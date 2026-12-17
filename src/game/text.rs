@@ -36,12 +36,10 @@ fn split_header(text: &str) -> (LevelMetadata, &str) {
         if !after_blank && (line.starts_with(' ') || line.starts_with('\t')) {
             let first = t.chars().next();
             let is_map_start = matches!(first, Some('#' | '.' | '$' | '*' | '@' | '+'));
-            if !is_map_start {
-                if let Some(ref key) = last_key {
-                    metadata.append_to_value(key, t.trim_end());
-                    offset += line.len();
-                    continue;
-                }
+            if !is_map_start && let Some(ref key) = last_key {
+                metadata.append_to_value(key, t.trim_end());
+                offset += line.len();
+                continue;
             }
         }
         if is_metadata_line(line) {

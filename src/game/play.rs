@@ -108,10 +108,10 @@ mod tests {
     #[test]
     fn reset_returns_to_initial() {
         let mut g = GameSokoban::new(state());
-        let p0 = g.state().player();
+        let s = g.state().clone();
         g.step(Direction::Right);
         g.reset();
-        assert_eq!(g.state().player(), p0);
+        assert_eq!(g.state(), &s);
         assert_eq!(g.moves(), 0);
     }
 

@@ -301,4 +301,37 @@ mod tests {
                 .any(|e| matches!(e, CheckError::NoLevels))
         );
     }
+    #[test]
+    fn load_levels_from_chrysalis_collection_works() {
+        let set = load_levels_from_str(include_str!("../tests/chrysalis_collection.txt")).unwrap();
+        assert_eq!(set.levels.len(), 50);
+        assert_eq!(set.metadata.title(), Some("Chrysalis Collection"));
+        assert_eq!(
+            set.metadata.description(),
+            Some(
+                "A collection of 50 puzzles taken from my creations in the members section of letslogic.com - roughly in order of publish date."
+            )
+        );
+        assert_eq!(set.levels[0].title, Some("The Tap".to_string()));
+        assert_eq!(set.levels[49].title, Some("Vomit".to_string()));
+    }
+    #[test]
+    fn load_levels_from_banja_koviljaca() {
+        let set = load_levels_from_str(include_str!("../tests/Banja_Koviljaca.txt")).unwrap();
+        assert_eq!(set.levels.len(), 25);
+        assert_eq!(set.metadata.title(), Some("Banja Koviljaca"));
+        assert_eq!(
+            set.metadata.description(),
+            Some("Banja Koviljaca by Zivojin Trifunovic")
+        );
+        assert_eq!(set.levels[0].title, Some("1".to_string()));
+        assert_eq!(set.levels[24].title, Some("25".to_string()));
+    }
+    #[test]
+    fn check_bad_levels_reports_both_errors() {
+        let text = include_str!("../tests/bad_levels.txt");
+        let report = check_levels_from_str(text);
+        assert_eq!(report.errors.len(), 2);
+        assert_eq!(report.level_count, Some(2)); // 2 валидных
+    }
 }

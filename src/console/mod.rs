@@ -167,7 +167,7 @@ fn play_level(name: &str, state: State) -> bool {
 
 pub fn run_game(path: &str) -> Result<(), ConsoleError> {
     let set = load_levels(path)?;
-    let title = set.metadata.title().unwrap_or(path).to_string();
+    let _title = set.metadata.title().unwrap_or(path).to_string();
     for (i, level) in set.levels.into_iter().enumerate() {
         let name = level
             .title

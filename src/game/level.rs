@@ -72,13 +72,16 @@ impl LevelMetadata {
             self.fields.push((key.to_string(), addition.to_string()));
         }
     }
+    pub fn is_empty(&self) -> bool {
+        self.fields.is_empty()
+    }
 }
 
 ///1-based порядковый номер в файле (не Id)
 #[derive(Debug)]
 pub struct LevelError {
-    pub(crate) level_index: usize,
-    pub(crate) kind: StateError,
+    pub level_index: usize,
+    pub kind: StateError,
 }
 
 impl std::fmt::Display for LevelError {

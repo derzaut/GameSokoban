@@ -2,23 +2,25 @@
 mod errors;
 use errors::GuiError;
 use sokoban::game::{
-    level::{Level, LevelMetadata, LevelSet},
+    level::{Level, LevelSet},
     loads::load_levels,
     play::GameSokoban,
-    state::{Direction, State, Tile},
+    state::{Direction, Tile},
 };
 
+use ggez::conf::{WindowMode, WindowSetup};
 use ggez::event::{self, EventHandler};
-use ggez::graphics::{self, Color};
+use ggez::graphics::{self, Color, Text, TextFragment};
 use ggez::input::keyboard::KeyInput;
 use ggez::{Context, ContextBuilder, GameResult};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 struct GuiApp {
-    levels: Vec<Level>, // было Vec<State>
-    metadata: LevelMetadata,
+    levels: Vec<Level>,
+    //metadata: LevelMetadata,
     game: GameSokoban,
     current: usize,
+    dt: std::time::Duration,
 }
 
 impl GuiApp {
@@ -27,17 +29,156 @@ impl GuiApp {
         let first_state = levels[0].state.clone();
         GuiApp {
             levels,
-            metadata: level_set.metadata,
+            //metadata: level_set.metadata,
             game: GameSokoban::new(first_state),
             current: 0,
+            dt: std::time::Duration::new(0, 0),
         }
+    }
+    fn draw_board(
+        &self,
+        canvas: &mut graphics::Canvas,
+        ctx: &mut Context,
+        area: graphics::Rect,
+    ) -> GameResult {
+        let state = self.game.state();
+        let cols = state.width() as f32;
+        let rows = state.height() as f32;
+
+        let margin = 10.0;
+        let tile_size = ((area.w - 2.0 * margin) / cols)
+            .min((area.h - 2.0 * margin) / rows)
+            .max(8.0);
+
+        let grid_w = tile_size * cols;
+        let grid_h = tile_size * rows;
+        let ox = area.x + (area.w - grid_w) / 2.0;
+        let oy = area.y + (area.h - grid_h) / 2.0;
+
+        let mut mesh_builder = graphics::MeshBuilder::new();
+        for (i, tile) in state.tiles().enumerate() {
+            let row = i / state.width();
+            let col = i % state.width();
+            let x = ox + col as f32 * tile_size;
+            let y = oy + row as f32 * tile_size;
+            let color = match tile {
+                Tile::Wall => Color::from_rgb(30, 30, 30),
+                Tile::Floor => Color::from_rgb(130, 130, 130),
+                Tile::Box => Color::from_rgb(0, 15, 150),
+                Tile::Goal => Color::from_rgb(240, 255, 75),
+                Tile::Player => Color::from_rgb(200, 50, 50),
+                Tile::PlayerOnGoal => Color::from_rgb(235, 198, 14),
+                Tile::BoxOnGoal => Color::from_rgb(0, 186, 6),
+            };
+            mesh_builder.rectangle(
+                graphics::DrawMode::fill(),
+                graphics::Rect::new(x, y, tile_size, tile_size),
+                color,
+            )?;
+        }
+        let mesh_data = mesh_builder.build();
+        let mesh = graphics::Mesh::from_data(ctx, mesh_data);
+        canvas.draw(&mesh, graphics::DrawParam::default());
+        let border = graphics::Mesh::new_rectangle(
+            ctx,
+            graphics::DrawMode::stroke(1.0),
+            graphics::Rect::new(ox - 1.0, oy - 1.0, grid_w + 2.0, grid_h + 2.0),
+            Color::from_rgb(90, 90, 102),
+        )?;
+        canvas.draw(&border, graphics::DrawParam::default());
+        Ok(())
+    }
+
+    fn draw_hud(
+        &self,
+        canvas: &mut graphics::Canvas,
+        ctx: &mut Context,
+        area: graphics::Rect,
+    ) -> GameResult {
+        // 1. Фон панели — визуально отделяет HUD от поля
+        let bg = graphics::Mesh::new_rectangle(
+            ctx,
+            graphics::DrawMode::fill(),
+            area,
+            Color::from_rgb(25, 25, 30),
+        )?;
+        canvas.draw(&bg, graphics::DrawParam::default());
+
+        // 2. Заголовок уровня
+        let default_title = format!("Уровень {}", self.current + 1);
+        let title = self
+            .levels
+            .get(self.current)
+            .and_then(|l| l.title.as_deref())
+            .unwrap_or(&default_title);
+        let title_text = Text::new(
+            TextFragment::new(title.to_string())
+                .scale(22.0)
+                .color(Color::WHITE),
+        );
+        canvas.draw(
+            &title_text,
+            graphics::DrawParam::default().dest([area.x + 16.0, area.y + 16.0]),
+        );
+
+        // 3. Счётчики
+        let moves = format!("Ходов: {}", self.game.moves());
+        let pushes = format!("Толчков: {}", self.game.pushes());
+        let moves_text = Text::new(
+            TextFragment::new(moves)
+                .scale(16.0)
+                .color(Color::from_rgb(120, 120, 120)),
+        );
+        let pushes_text = Text::new(
+            TextFragment::new(pushes)
+                .scale(16.0)
+                .color(Color::from_rgb(120, 120, 120)),
+        );
+        canvas.draw(
+            &moves_text,
+            graphics::DrawParam::default().dest([area.x + 16.0, area.y + 60.0]),
+        );
+        canvas.draw(
+            &pushes_text,
+            graphics::DrawParam::default().dest([area.x + 16.0, area.y + 84.0]),
+        );
+
+        // 4. Статус победы
+        if self.game.is_solved() {
+            let text = if self.current < self.levels.len() - 1 {
+                "Следующий уровень: Enter"
+            } else {
+                "Победа!"
+            };
+            let win = Text::new(
+                TextFragment::new(text)
+                    .scale(18.0)
+                    .color(Color::from_rgb(100, 230, 130)),
+            );
+            canvas.draw(
+                &win,
+                graphics::DrawParam::default().dest([area.x + 16.0, area.y + 130.0]),
+            );
+        }
+        // Информация по коллекции (если есть)
+
+        // 5. Подсказка по управлению внизу
+        let hint = Text::new(
+            TextFragment::new("W/A/S/D — ход   U — отмена\nR — сброс   Q — выход")
+                .scale(13.0)
+                .color(Color::from_rgb(130, 130, 140)),
+        );
+        canvas.draw(
+            &hint,
+            graphics::DrawParam::default().dest([area.x + 16.0, area.y + area.h - 60.0]),
+        );
+
+        Ok(())
     }
 }
 
-const TILE_SIZE: f32 = 32.0;
-
 impl EventHandler for GuiApp {
-    fn key_down_event(&mut self, ctx: &mut Context, input: KeyInput, repeat: bool) -> GameResult {
+    fn key_down_event(&mut self, ctx: &mut Context, input: KeyInput, _repeat: bool) -> GameResult {
         match input.event.physical_key {
             PhysicalKey::Code(KeyCode::KeyW) => {
                 self.game.step(Direction::Up);
@@ -51,7 +192,7 @@ impl EventHandler for GuiApp {
             PhysicalKey::Code(KeyCode::KeyD) => {
                 self.game.step(Direction::Right);
             }
-            PhysicalKey::Code(KeyCode::KeyZ) => {
+            PhysicalKey::Code(KeyCode::KeyU) => {
                 self.game.undo();
             }
             PhysicalKey::Code(KeyCode::KeyR) => {
@@ -60,49 +201,33 @@ impl EventHandler for GuiApp {
             PhysicalKey::Code(KeyCode::KeyQ) => {
                 ctx.request_quit();
             }
+            PhysicalKey::Code(KeyCode::Enter)
+                if self.game.is_solved() && self.current < self.levels.len() - 1 =>
+            {
+                self.game = GameSokoban::new(self.levels[self.current + 1].state.clone());
+                self.current += 1;
+            }
             _ => {}
         }
         Ok(())
     }
-    fn update(&mut self, _ctx: &mut Context) -> GameResult {
-        // Логика игры (движение, проверка победы)
+    fn update(&mut self, ctx: &mut Context) -> GameResult {
+        self.dt = ctx.time.delta();
         Ok(())
     }
 
     fn draw(&mut self, ctx: &mut Context) -> GameResult {
         // Создаём Canvas на весь экран и заливаем фоном
-        let mut canvas = graphics::Canvas::from_frame(ctx, Color::WHITE);
+        let mut canvas = graphics::Canvas::from_frame(ctx, Color::from_rgb(15, 15, 20));
 
-        let state = self.game.state();
-        let width = state.width();
-        let height = state.height();
-        let mut mesh_builder = graphics::MeshBuilder::new();
-        for (i, tile) in state.tiles().enumerate() {
-            let row = i / width;
-            let col = i % width;
-            let color = match tile {
-                Tile::Wall => Color::from_rgb(30, 30, 30),
-                Tile::Floor => Color::from_rgb(130, 130, 130),
-                Tile::Box => Color::from_rgb(0, 15, 150),
-                Tile::Goal => Color::from_rgb(240, 255, 75),
-                Tile::Player => Color::from_rgb(200, 50, 50),
-                Tile::PlayerOnGoal => Color::from_rgb(235, 198, 14),
-                Tile::BoxOnGoal => Color::from_rgb(0, 186, 6),
-            };
-            mesh_builder.rectangle(
-                graphics::DrawMode::fill(),
-                graphics::Rect::new(
-                    col as f32 * TILE_SIZE,
-                    row as f32 * TILE_SIZE,
-                    TILE_SIZE,
-                    TILE_SIZE,
-                ),
-                color,
-            )?;
-        }
-        let mesh_data = mesh_builder.build();
-        let mesh = graphics::Mesh::from_data(ctx, mesh_data);
-        canvas.draw(&mesh, graphics::DrawParam::default());
+        let (w, h) = ctx.gfx.drawable_size();
+        let hud_w = 320.0_f32.min(w * 0.35);
+        let area_hud = graphics::Rect::new(w - hud_w, 0.0, hud_w, h);
+        let area_board = graphics::Rect::new(0.0, 0.0, w - hud_w, h);
+
+        self.draw_board(&mut canvas, ctx, area_board)?;
+        self.draw_hud(&mut canvas, ctx, area_hud)?;
+
         // Завершаем кадр (аналог present)
         canvas.finish(ctx)
     }
@@ -110,7 +235,11 @@ impl EventHandler for GuiApp {
 
 pub fn run_game_gui(path: &str) -> Result<(), GuiError> {
     let levels_set = load_levels(path)?;
-    let (mut ctx, event_loop) = ContextBuilder::new("sokoban", "Author").build()?;
+    let title = levels_set.metadata.title().unwrap_or("Sokoban");
+    let (mut ctx, event_loop) = ContextBuilder::new("sokoban", "Author")
+        .window_setup(WindowSetup::default().title(title))
+        .window_mode(WindowMode::default().resizable(true))
+        .build()?;
     let game = GuiApp::new(&mut ctx, levels_set);
     event::run(ctx, event_loop, game)?;
     Ok(())

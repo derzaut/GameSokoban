@@ -119,7 +119,7 @@ pub use crate::game::loads::{LoadError, CheckError, CheckReport};
 ```
 
 - [x] `pub mod errors;` в `game/mod.rs`
-- [ ] Внешний код может писать `use sokoban::game::errors::*;`
+- [x] Внешний код может писать `use sokoban::game::errors::*;`
 
 `gui/errors.rs` — оставить как есть: это граница крейта, там агрегация уместна.
 
@@ -172,7 +172,7 @@ pub use play::GameSokoban;
       (сейчас только `title: Option<String>`)
 - [ ] Опционально: `level_titles: Vec<Option<String>>` — показать,
       какие уровни есть в файле
-- [ ] Пустой файл: сейчас `errors: vec![]` — это «не ошибка, а пустой файл».
+- [x] Пустой файл: сейчас `errors: vec![]` — это «не ошибка, а пустой файл».
       Решить: считать ли пустой файл ошибкой. Сейчас `--check` скажет
       «OK, уровней — 0». Можно добавить `CheckError::Empty` или
       отдельное поле `is_empty: bool`.

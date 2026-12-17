@@ -1,4 +1,5 @@
-#[derive(Debug, Clone, Copy, PartialEq)]
+// src/game/state.rs
+#[derive(Debug, PartialEq)]
 pub enum TileError {
     InvalidChar(char),
 }
@@ -14,7 +15,7 @@ impl std::fmt::Display for TileError {
 impl std::error::Error for TileError {}
 // Типы клеток поля. Это enum — аналог union'а вариантов,
 // и вся игровая логика будет построена на match по ним.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tile {
     Wall,
     Floor,
@@ -52,7 +53,7 @@ impl Tile {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Direction {
     Up,
     Down,
@@ -101,7 +102,6 @@ impl Direction {
         }
     }
 }
-
 #[derive(Debug, PartialEq)]
 pub enum StateError {
     NoPlayer,
@@ -163,7 +163,7 @@ impl StepOutcome {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct State {
     grid: Vec<Tile>,
     width: usize,
@@ -318,7 +318,7 @@ impl State {
                     _ => StepOutcome::Blocked, // за коробкой стена/коробка
                 }
             }
-            _ => {
+            Tile::Floor | Tile::Goal => {
                 self.set(
                     tr as usize,
                     tc as usize,
@@ -331,6 +331,9 @@ impl State {
                 self.set(pr as usize, pc as usize, leave_here);
                 self.player = (tr as usize, tc as usize);
                 StepOutcome::Moved { pushed: false }
+            }
+            Tile::Player | Tile::PlayerOnGoal => {
+                unreachable!("встречен второй игрок: инвариант «один игрок» нарушен")
             }
         }
     }
@@ -348,7 +351,10 @@ impl State {
             Some(Tile::Goal) => {
                 self.set(pr as usize, pc as usize, Tile::PlayerOnGoal);
             }
-            _ => (),
+            other => debug_assert!(
+                false,
+                "undo_step: под возвращающимся игроком ожидался Floor/Goal, получено {other:?}"
+            ),
         }
         let from = self.get(tr, tc);
         match from {
@@ -366,7 +372,10 @@ impl State {
                     self.set(tr as usize, tc as usize, Tile::Floor)
                 }
             }
-            _ => (),
+            other => debug_assert!(
+                false,
+                "undo_step: под игроком ожидался Player/PlayerOnGoal, получено {other:?}"
+            ),
         }
         if pushed {
             let (br, bc) = (tr + dr, tc + dc);
@@ -374,8 +383,8 @@ impl State {
             let was_on_goal = box_tile == Some(Tile::BoxOnGoal);
             let will_be_on_goal = from == Some(Tile::PlayerOnGoal);
             match (was_on_goal, will_be_on_goal) {
-                (false, true) => self.boxes_off_goal += 1,
-                (true, false) => self.boxes_off_goal -= 1,
+                (false, true) => self.boxes_off_goal -= 1,
+                (true, false) => self.boxes_off_goal += 1,
                 _ => {}
             };
             match box_tile {
@@ -385,7 +394,10 @@ impl State {
                 Some(Tile::BoxOnGoal) => {
                     self.set(br as usize, bc as usize, Tile::Goal);
                 }
-                _ => (),
+                other => debug_assert!(
+                    false,
+                    "undo_step: за игроком ожидался Box/BoxOnGoal, получено {other:?}"
+                ),
             }
         }
         self.player = (pr as usize, pc as usize);
@@ -521,26 +533,22 @@ mod tests {
     fn undo_push_off_goal_restores_box_on_goal() {
         // @*  → шаг вправо (толчок) → undo → должно вернуться ровно @*
         let mut s = State::parse(include_str!("../tests/07_push_off_goal.txt")).unwrap();
-        let before: Vec<_> = s.tiles().collect();
-        let p_before = s.player();
+        let before = s.clone();
 
         s.step(Direction::Right);
         s.undo_step(Direction::Right, true);
 
-        assert_eq!(s.player(), p_before);
-        assert_eq!(s.tiles().collect::<Vec<_>>(), before);
+        assert_eq!(s, before);
     }
     #[test]
     fn undo_simple_move_restores_state() {
         let mut s = State::parse(include_str!("../tests/01.txt")).unwrap();
-        let before: Vec<_> = s.tiles().collect();
-        let p_before = s.player();
+        let before = s.clone();
 
         s.step(Direction::Right);
         s.undo_step(Direction::Right, false);
 
-        assert_eq!(s.player(), p_before);
-        assert_eq!(s.tiles().collect::<Vec<_>>(), before);
+        assert_eq!(s, before);
     }
 
     #[test]
@@ -551,27 +559,23 @@ mod tests {
         // #####
         // Игрок на Floor, коробка на Goal (*).
         let mut s = State::parse(include_str!("../tests/07b_push_from_goal.txt")).unwrap();
-        let before: Vec<_> = s.tiles().collect();
-        let p_before = s.player();
+        let before = s.clone();
 
         s.step(Direction::Right); // pushed = true
         s.undo_step(Direction::Right, true);
 
-        assert_eq!(s.player(), p_before);
-        assert_eq!(s.tiles().collect::<Vec<_>>(), before);
+        assert_eq!(s, before);
     }
     #[test]
     fn undo_push_from_goal_tp_goal_restores_player_on_goal() {
         let mut s = State::parse(include_str!("../tests/11_push_from_goal_to_goal.txt")).unwrap();
-        let before: Vec<_> = s.tiles().collect();
-        let p_before = s.player();
+        let before = s.clone();
         s.step(Direction::Right); // pushed = true
         assert_eq!(s.get(1, 1), Some(Tile::Floor));
         assert_eq!(s.get(1, 2), Some(Tile::PlayerOnGoal));
         assert_eq!(s.get(1, 3), Some(Tile::BoxOnGoal));
         s.undo_step(Direction::Right, true);
-        assert_eq!(s.player(), p_before);
-        assert_eq!(s.tiles().collect::<Vec<_>>(), before);
+        assert_eq!(s, before);
     }
     #[test]
     fn step_off_the_edge_is_blocked() {
