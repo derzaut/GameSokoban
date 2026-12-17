@@ -16,11 +16,11 @@ Description: A collection of 50 puzzles taken from my creations in the members s
 
 ### 1.1. `Level` и `LevelMetadata::append_to_value` (level.rs)
 
-- [ ] Добавить тип `Level { state: State, title: Option<String> }`
-- [ ] `Level::new`, `Level::title()`
-- [ ] Изменить `LevelSet.levels: Vec<State>` → `Vec<Level>`
-- [ ] Добавить `LevelSet::states() -> impl Iterator<Item = &State>` (для рендера)
-- [ ] В `LevelMetadata`:
+- [x] Добавить тип `Level { state: State, title: Option<String> }`
+- [x] `Level::new`, `Level::title()`
+- [x] Изменить `LevelSet.levels: Vec<State>` → `Vec<Level>`
+- [x] Добавить `LevelSet::states() -> impl Iterator<Item = &State>` (для рендера)
+- [x] В `LevelMetadata`:
 
 ```rust
 pub fn append_to_value(&mut self, key: &str, addition: &str)
@@ -30,36 +30,36 @@ pub fn append_to_value(&mut self, key: &str, addition: &str)
 
 ### 1.2. Многострочная шапка в `parse_header` (text.rs)
 
-- [ ] Отслеживать `last_key: Option<String>` и `after_blank: bool`
-- [ ] Строка с отступом **и** без пустой строки перед ней — продолжение
+- [x Отслеживать `last_key: Option<String>` и `after_blank: bool`
+- [x] Строка с отступом **и** без пустой строки перед ней — продолжение
   значения `last_key`, а не карта (важно: карта может начинаться с отступов,
   как в `Banja_Koviljaca.txt` уровень 4 — `  #########`; после пустой строки
   отступ уже считается картой, не продолжением)
-- [ ] При пустой строке ставить `after_blank = true`; при новой метаданной
+- [x] При пустой строке ставить `after_blank = true`; при новой метаданной
   или строке карты — сбрасывать
 
 ### 1.3. Извлечение `Title:` как названия уровня (text.rs)
 
-- [ ] `LevelIter::Item = Result<Level, LevelError>`
-- [ ] При достижении границы после непустого `block`:
+- [x] `LevelIter::Item = Result<Level, LevelError>`
+- [x] При достижении границы после непустого `block`:
   - если `trimmed.strip_prefix("Title:")` → `title = Some(rest.trim().to_string())`
-- [ ] `State::parse(&block).map(|s| Level::new(s, title))`
-- [ ] Обновить `scan_plain_levels` / `parse_plain_levels` / `parse_levels`
+- [x] `State::parse(&block).map(|s| Level::new(s, title))`
+- [x] Обновить `scan_plain_levels` / `parse_plain_levels` / `parse_levels`
   под `Vec<Level>` (сигнатуры `LevelSet` не меняются — там уже `Vec<Level>`)
 
 ### 1.4. XML: читать `Id` как название (xml.rs)
 
-- [ ] В `Event::Start(Level)` читать `b"Id" => level_id = Some(val.into_owned())`
-- [ ] Поле `level_id: Option<String>` в состоянии цикла
-- [ ] В `Event::End(Level)`: `set.levels.push(Level::new(state, level_id.take()))`
+- [x] В `Event::Start(Level)` читать `b"Id" => level_id = Some(val.into_owned())`
+- [x] Поле `level_id: Option<String>` в состоянии цикла
+- [x] В `Event::End(Level)`: `set.levels.push(Level::new(state, level_id.take()))`
 - [ ] `LevelMismatch` — использовать `Id` в сообщении, если он есть
   (сейчас `level_index` — порядковый номер; `Id` теряется)
 
 ### 1.5. Потребители
 
-- [ ] `console/mod.rs`: `for (i, level) in set.levels.into_iter().enumerate()`,
+- [x] `console/mod.rs`: `for (i, level) in set.levels.into_iter().enumerate()`,
       имя уровня — `level.title` или `format!("Уровень {}", i + 1)`
-- [ ] `gui/mod.rs`: `GuiApp.levels: Vec<Level>`, показывать `title` текущего
+- [x] `gui/mod.rs`: `GuiApp.levels: Vec<Level>`, показывать `title` текущего
 - [ ] `loads.rs`: `CheckReport` — можно добавить `level_titles: Vec<Option<String>>`
       (опционально)
 
@@ -81,14 +81,14 @@ pub fn append_to_value(&mut self, key: &str, addition: &str)
 `ErrorKind` — это не «вид ошибки» (как `std::io::ErrorKind`), а enum с данными.
 Рядом с `LevelError::kind` читается как «kind of kind».
 
-- [ ] `pub enum ErrorKind` → `pub enum StateError` (state.rs)
-- [ ] `TileError` — оставить как есть
-- [ ] Обновить все упоминания (`text.rs`, `xml.rs`, `level.rs`, `loads.rs`, тесты)
-- [ ] `LevelError { kind: StateError }`
+- [x] `pub enum ErrorKind` → `pub enum StateError` (state.rs)
+- [x] `TileError` — оставить как есть
+- [x] Обновить все упоминания (`text.rs`, `xml.rs`, `level.rs`, `loads.rs`, тесты)
+- [x] `LevelError { kind: StateError }`
 
 ### 2.2. `source()` для ошибок
 
-- [ ] `impl Error for ParseXmlError`:
+- [x] `impl Error for ParseXmlError`:
 
 ```rust
 fn source(&self) -> Option<&(dyn Error + 'static)> {
@@ -100,48 +100,48 @@ fn source(&self) -> Option<&(dyn Error + 'static)> {
 }
 ```
 
-- [ ] `impl Error for LoadError` — `source()` для `Io`/`Plain`/`Xml`
-- [ ] `impl Error for CheckError` — `source()` для `Xml`/`Text`
-- [ ] `impl Error for GuiError` (бинарник) — `source()`
+- [x] `impl Error for LoadError` — `source()` для `Io`/`Plain`/`Xml`
+- [x] `impl Error for CheckError` — `source()` для `Xml`/`Text`
+- [x] `impl Error for GuiError` (бинарник) — `source()`
 
 ### 2.3. Facade-реэкспорт ошибок (не перенос!)
 
 Ошибки остаются по модулям (`state.rs`, `level.rs`, `xml.rs`, `loads.rs`).
 `errors.rs` в **библиотеке** — не делать. Но можно добавить реэкспорт:
 
-- [ ] `src/game/errors.rs` (только `pub use`):
+- [x] `src/game/errors.rs` (только `pub use`):
 
 ```rust
-pub use crate::game::state::{ErrorKind, TileError};
+pub use crate::game::state::{StateError, TileError};
 pub use crate::game::level::LevelError;
 pub use crate::game::xml::ParseXmlError;
 pub use crate::game::loads::{LoadError, CheckError, CheckReport};
 ```
 
-- [ ] `pub mod errors;` в `game/mod.rs`
+- [x] `pub mod errors;` в `game/mod.rs`
 - [ ] Внешний код может писать `use sokoban::game::errors::*;`
 
 `gui/errors.rs` — оставить как есть: это граница крейта, там агрегация уместна.
 
 ### 2.4. Документация `level_index`
 
-- [ ] Doc-комментарий на `LevelError`:
+- [x] Doc-комментарий на `LevelError`:
   `level_index` — **1-based порядковый номер** уровня в файле (не `Id` из XML)
-- [ ] Аналогично для `ParseXmlError::LevelMismatch.level_index`
+- [x] Аналогично для `ParseXmlError::LevelMismatch.level_index`
 
 ### 2.5. `ParseXmlError::LevelMismatch` vs `LevelError`
 
 Решить, оставлять ли `LevelMismatch` отдельным вариантом.
 
-- [ ] Оставить как есть — он XML-специфичен (Width/Height — атрибуты),
+- [x] Оставить как есть — он XML-специфичен (Width/Height — атрибуты),
       `ErrorKind` про состояние поля. Добавить комментарий, почему он отдельно.
 - [ ] (Альтернатива) Завернуть в `LevelError { kind: StateError::SizeMismatch { .. } }` —
       но тогда `SizeMismatch` попадёт в `StateError`, где ему не место.
 
 ### 2.6. `GameSokoban` — вынести из `game/mod.rs`
 
-- [ ] Перенести `GameSokoban` + его тесты в `game/play.rs` (или `game/session.rs`)
-- [ ] `game/mod.rs` — только объявления модулей + реэкспорт:
+- [x] Перенести `GameSokoban` + его тесты в `game/play.rs` (или `game/session.rs`)
+- [x] `game/mod.rs` — только объявления модулей + реэкспорт:
 
 ```rust
 pub mod level;
@@ -186,7 +186,7 @@ pub use play::GameSokoban;
 ### 3.4. `LevelSet::into_data` / `data`
 
 - [x] `into_data(self) -> (LevelMetadata, Vec<Level>)` — без клонирования
-- [ ] Убедиться, что `data(&self)` (с клонированием) удалён или не используется
+- [x] Убедиться, что `data(&self)` (с клонированием) удалён или не используется
       в горячих путях
 
 ### 3.5. Тесты
@@ -219,3 +219,7 @@ pub use play::GameSokoban;
   `ctx` передаётся в `EventHandler`-методы.
 - **Не** заменять `LevelError` на `ErrorKind` в `LevelIter` — `LevelError`
   несёт `level_index`, который `ErrorKind` не знает.
+
+## 3.7 На будущее
+
+-[ ] 

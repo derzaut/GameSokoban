@@ -103,7 +103,7 @@ impl Direction {
 }
 
 #[derive(Debug, PartialEq)]
-pub enum ErrorKind {
+pub enum StateError {
     NoPlayer,
     MultiplePlayers {
         count: usize,
@@ -120,26 +120,26 @@ pub enum ErrorKind {
     },
 }
 
-impl std::fmt::Display for ErrorKind {
+impl std::fmt::Display for StateError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ErrorKind::NoPlayer => write!(f, "нет игрока (@ или +)"),
-            ErrorKind::MultiplePlayers { count } => write!(f, "игроков {count}, нужен один"),
-            ErrorKind::NoBoxes => write!(f, "нет коробок"),
-            ErrorKind::BoxGoalMismatch { boxes, goals } => {
+            StateError::NoPlayer => write!(f, "нет игрока (@ или +)"),
+            StateError::MultiplePlayers { count } => write!(f, "игроков {count}, нужен один"),
+            StateError::NoBoxes => write!(f, "нет коробок"),
+            StateError::BoxGoalMismatch { boxes, goals } => {
                 write!(f, "коробок {boxes}, целей {goals} — не совпадает")
             }
-            ErrorKind::Tile { error, row, col } => {
+            StateError::Tile { error, row, col } => {
                 write!(f, "строка {row}, столбец {col}: {error}",)
             }
         }
     }
 }
 
-impl std::error::Error for ErrorKind {
+impl std::error::Error for StateError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            ErrorKind::Tile { error, .. } => Some(error),
+            StateError::Tile { error, .. } => Some(error),
             _ => None,
         }
     }
@@ -169,13 +169,15 @@ pub struct State {
     width: usize,
     height: usize,
     player: (usize, usize),
+    boxes_off_goal: usize,
 }
 
 impl State {
-    pub(crate) fn parse(text: &str) -> Result<State, ErrorKind> {
+    pub(crate) fn parse(text: &str) -> Result<State, StateError> {
+        let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
         let lines: Vec<&str> = text.lines().collect();
         if lines.is_empty() {
-            return Err(ErrorKind::NoPlayer);
+            return Err(StateError::NoPlayer);
         }
 
         // ширина = максимум по всем строкам (ведущие/хвостовые пробелы значимы)
@@ -186,15 +188,19 @@ impl State {
         let mut player: Option<(usize, usize)> = None;
         let mut player_count = 0;
         let mut box_count = 0;
+        let mut boxes_off_goal = 0;
         let mut goal_count = 0;
 
         for (row, line) in lines.iter().enumerate() {
             let mut col = 0;
             for ch in line.chars() {
                 let tile =
-                    Tile::from_char(ch).map_err(|error| ErrorKind::Tile { error, row, col })?;
+                    Tile::from_char(ch).map_err(|error| StateError::Tile { error, row, col })?;
                 if ch == '$' || ch == '*' {
                     box_count += 1;
+                }
+                if ch == '$' {
+                    boxes_off_goal += 1;
                 }
                 if ch == '@' || ch == '+' {
                     player = Some((row, col));
@@ -213,17 +219,17 @@ impl State {
         }
 
         if box_count == 0 {
-            return Err(ErrorKind::NoBoxes);
+            return Err(StateError::NoBoxes);
         } else if box_count != goal_count {
-            return Err(ErrorKind::BoxGoalMismatch {
+            return Err(StateError::BoxGoalMismatch {
                 boxes: box_count,
                 goals: goal_count,
             });
         }
         let player = match player {
-            None => return Err(ErrorKind::NoPlayer),
+            None => return Err(StateError::NoPlayer),
             Some(_) if player_count > 1 => {
-                return Err(ErrorKind::MultiplePlayers {
+                return Err(StateError::MultiplePlayers {
                     count: player_count,
                 });
             }
@@ -234,6 +240,7 @@ impl State {
             width,
             height,
             player,
+            boxes_off_goal,
         })
     }
 
@@ -279,6 +286,13 @@ impl State {
                 let behind = self.get(br, bc);
                 match behind {
                     Some(Tile::Floor) | Some(Tile::Goal) => {
+                        let was_on_goal = target == Tile::BoxOnGoal;
+                        let will_be_on_goal = behind == Some(Tile::Goal);
+                        match (was_on_goal, will_be_on_goal) {
+                            (false, true) => self.boxes_off_goal -= 1, // коробка встала на цель
+                            (true, false) => self.boxes_off_goal += 1, // коробка ушла с цели
+                            _ => {}
+                        }
                         let box_new = if behind == Some(Tile::Goal) {
                             Tile::BoxOnGoal
                         } else {
@@ -357,6 +371,13 @@ impl State {
         if pushed {
             let (br, bc) = (tr + dr, tc + dc);
             let box_tile = self.get(br, bc);
+            let was_on_goal = box_tile == Some(Tile::BoxOnGoal);
+            let will_be_on_goal = from == Some(Tile::PlayerOnGoal);
+            match (was_on_goal, will_be_on_goal) {
+                (false, true) => self.boxes_off_goal += 1,
+                (true, false) => self.boxes_off_goal -= 1,
+                _ => {}
+            };
             match box_tile {
                 Some(Tile::Box) => {
                     self.set(br as usize, bc as usize, Tile::Floor);
@@ -372,7 +393,12 @@ impl State {
 
     // Победа: не осталось ни одной коробки мимо цели.
     pub fn is_solved(&self) -> bool {
-        !self.tiles().any(|t| t == Tile::Box)
+        debug_assert_eq!(
+            self.boxes_off_goal == 0,
+            !self.tiles().any(|t| t == Tile::Box),
+            "Число коробок без цели не совподает с сеткой",
+        );
+        self.boxes_off_goal == 0
     }
 
     // Получение всех клеток поля.
@@ -401,6 +427,7 @@ impl State {
         self.width = other.width;
         self.height = other.height;
         self.player = other.player;
+        self.boxes_off_goal = other.boxes_off_goal;
     }
 }
 #[cfg(test)]
@@ -575,19 +602,19 @@ mod tests {
     #[test]
     fn parse_no_player() {
         let err = State::parse("#####\n# $.#\n#####").unwrap_err();
-        assert!(matches!(err, ErrorKind::NoPlayer));
+        assert!(matches!(err, StateError::NoPlayer));
     }
 
     #[test]
     fn parse_multiple_players() {
         let err = State::parse("#####\n#+$@#\n#####").unwrap_err();
-        assert!(matches!(err, ErrorKind::MultiplePlayers { count: 2 }));
+        assert!(matches!(err, StateError::MultiplePlayers { count: 2 }));
     }
 
     #[test]
     fn parse_no_boxes() {
         let err = State::parse("#####\n# @.#\n#####").unwrap_err();
-        assert!(matches!(err, ErrorKind::NoBoxes));
+        assert!(matches!(err, StateError::NoBoxes));
     }
 
     #[test]
@@ -595,7 +622,7 @@ mod tests {
         let err = State::parse("#####\n#@$.#\n# . #\n#####").unwrap_err();
         assert!(matches!(
             err,
-            ErrorKind::BoxGoalMismatch { boxes: 1, goals: 2 }
+            StateError::BoxGoalMismatch { boxes: 1, goals: 2 }
         ));
     }
 
@@ -610,11 +637,43 @@ mod tests {
         let err = State::parse("#####\n#@X.#\n#####").unwrap_err();
         assert!(matches!(
             err,
-            ErrorKind::Tile {
+            StateError::Tile {
                 error: TileError::InvalidChar('X'),
                 row: 1,
                 col: 2,
             }
         ));
+    }
+    #[test]
+    fn boxes_off_goal_counts_boxes_not_on_goal() {
+        // @$ .  → одна коробка на полу, одна цель
+        let s = State::parse("######\n#@$ .#\n######").unwrap();
+        assert_eq!(s.boxes_off_goal, 1);
+        assert!(!s.is_solved());
+    }
+
+    #[test]
+    fn boxes_off_goal_zero_when_all_boxes_on_goals() {
+        // @$#   → коробка уже на цели (*)
+        let s = State::parse("#####\n#@* #\n#  * #\n#####").unwrap();
+        assert_eq!(s.boxes_off_goal, 0);
+        assert!(s.is_solved());
+    }
+
+    #[test]
+    fn boxes_off_goal_updates_on_push_to_goal() {
+        let mut s = State::parse("######\n#@$. #\n######").unwrap();
+        s.step(Direction::Right); // коробка на цель
+        assert_eq!(s.boxes_off_goal, 0);
+        assert!(s.is_solved());
+    }
+
+    #[test]
+    fn boxes_off_goal_updates_on_undo() {
+        let mut s = State::parse("######\n#@$ .#\n######").unwrap();
+        s.step(Direction::Right);
+        s.undo_step(Direction::Right, true);
+        assert_eq!(s.boxes_off_goal, 1);
+        assert!(!s.is_solved());
     }
 }

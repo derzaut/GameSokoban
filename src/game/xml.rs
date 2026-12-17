@@ -5,7 +5,7 @@ use quick_xml::Reader;
 use quick_xml::errors::Error as XmlError;
 use quick_xml::events::Event;
 
-use crate::game::level::{LevelError, LevelMetadata, LevelSet};
+use crate::game::level::{Level, LevelError, LevelMetadata, LevelSet};
 use crate::game::state::State;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -16,6 +16,7 @@ enum MetaTag {
     Author,
 }
 
+///1-based порядковый номер в файле (не Id)
 #[derive(Debug)]
 pub enum ParseXmlError {
     Xml(XmlError),
@@ -48,7 +49,15 @@ impl std::fmt::Display for ParseXmlError {
     }
 }
 
-impl std::error::Error for ParseXmlError {}
+impl std::error::Error for ParseXmlError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            ParseXmlError::Xml(e) => Some(e),
+            ParseXmlError::Level(e) => Some(e),
+            ParseXmlError::LevelMismatch { .. } => None,
+        }
+    }
+}
 
 impl From<LevelError> for ParseXmlError {
     fn from(e: LevelError) -> Self {
@@ -74,6 +83,7 @@ fn scan_xml(text: &str, set: &mut LevelSet, errors: &mut Vec<ParseXmlError>) {
     let mut in_level = false;
     let mut declared_width: Option<usize> = None;
     let mut declared_height: Option<usize> = None;
+    let mut level_id: Option<String> = None;
     let mut lines: Vec<String> = Vec::new();
     let mut in_l = false;
     let mut current_l = String::new();
@@ -108,6 +118,7 @@ fn scan_xml(text: &str, set: &mut LevelSet, errors: &mut Vec<ParseXmlError>) {
                         index += 1;
                         declared_width = None;
                         declared_height = None;
+                        level_id = None;
                         lines.clear();
                         for attr in e.attributes().flatten() {
                             let key = attr.key.as_ref();
@@ -115,6 +126,7 @@ fn scan_xml(text: &str, set: &mut LevelSet, errors: &mut Vec<ParseXmlError>) {
                             match key {
                                 b"Width" => declared_width = val.parse().ok(),
                                 b"Height" => declared_height = val.parse().ok(),
+                                b"Id" => level_id = Some(val.into_owned()),
                                 _ => {}
                             }
                         }
@@ -182,9 +194,10 @@ fn scan_xml(text: &str, set: &mut LevelSet, errors: &mut Vec<ParseXmlError>) {
                     let block = lines.join("\n");
                     match State::parse(&block) {
                         Ok(state) => {
-                            // добавляем уровень, только если не было LevelMismatch
                             if !level_failed {
-                                set.levels.push(state);
+                                set.levels.push(Level::new(state, level_id.take()));
+                            } else {
+                                level_id = None;
                             }
                         }
                         Err(kind) => {
@@ -386,7 +399,7 @@ mod tests {
     #[test]
     fn scan_collects_all_errors_and_valid_levels() {
         let (set, errors) = scan_xml_levels(XML_TWO_BAD);
-        assert!(errors.len() >= 2);
+        assert_eq!(errors.len(), 3);
         assert!(errors.iter().any(|e| matches!(e, ParseXmlError::Level(_))));
         assert!(
             errors

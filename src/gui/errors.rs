@@ -1,3 +1,4 @@
+// src/gui/errors.rs
 use ggez::GameError;
 use sokoban::game::loads::LoadError;
 
@@ -18,7 +19,15 @@ impl std::fmt::Display for GuiError {
     }
 }
 
-impl std::error::Error for GuiError {}
+impl std::error::Error for GuiError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            GuiError::Io(e) => Some(e),
+            GuiError::Load(e) => Some(e),
+            GuiError::Game(e) => Some(e),
+        }
+    }
+}
 
 // Конверсии — каждый источник ошибок «заворачивается» в свой вариант
 impl From<std::io::Error> for GuiError {

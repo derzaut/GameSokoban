@@ -141,6 +141,10 @@ sokoban/
 │   ├── console/
 │   │   ├── mod.rs       — игровой цикл, обработка команд, проверка файла
 │   │   └── render.rs    — отрисовка поля, легенда, статус
+│   ├── gui/
+│   │   ├── mod.rs       — GUI (TUI)
+│   │   └── errors.rs    — ошибки GUI
+│   ├── tests/
 │   └── game/
 │       ├── mod.rs       — объявление подмодулей
 │       ├── state.rs     — типы: клетка поля, направление, состояние игры
@@ -148,6 +152,7 @@ sokoban/
 │       ├── text.rs      — парсер plain-text (.txt) → LevelSet
 │       ├── xml.rs       — парсер XML/SLC (.slc) → LevelSet
 │       └── loads.rs     — load_levels / check_levels_file (выбор формата)
+├── prototype/           — прототипы, не собирается, витрина выбора
 ├── .gitignore
 └── Cargo.toml           — манифест: зависимости, метаданные
 ```

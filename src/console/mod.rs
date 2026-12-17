@@ -2,8 +2,8 @@
 pub mod render;
 use crate::console::render::{RenderParams, render};
 use sokoban::game::{
-    GameSokoban,
     loads::{LoadError, load_levels},
+    play::GameSokoban,
     state::{Direction, State, StepOutcome},
 };
 use std::io::{self, Write};
@@ -168,9 +168,12 @@ fn play_level(name: &str, state: State) -> bool {
 pub fn run_game(path: &str) -> Result<(), ConsoleError> {
     let set = load_levels(path)?;
     let title = set.metadata.title().unwrap_or(path).to_string();
-    for (i, state) in set.levels.into_iter().enumerate() {
-        let name = format!("{title} — уровень {}", i + 1);
-        if !play_level(&name, state) {
+    for (i, level) in set.levels.into_iter().enumerate() {
+        let name = level
+            .title
+            .clone()
+            .unwrap_or_else(|| format!("Уровень {}", i + 1));
+        if !play_level(&name, level.state) {
             return Ok(());
         }
     }

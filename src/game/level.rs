@@ -1,5 +1,5 @@
 // src/game/level.rs
-use crate::game::state::{ErrorKind, State};
+use crate::game::state::{State, StateError};
 
 /// Пары "ключ → значение" из шапки файла.
 /// Порядок сохраняется, повторные ключи перезаписываются.
@@ -16,7 +16,11 @@ impl LevelMetadata {
     pub fn insert(&mut self, key: impl Into<String>, value: impl Into<String>) {
         let key = key.into();
         let value = value.into();
-        if let Some(slot) = self.fields.iter_mut().find(|(k, _)| k == &key) {
+        if let Some(slot) = self
+            .fields
+            .iter_mut()
+            .find(|(k, _)| k.eq_ignore_ascii_case(&key))
+        {
             slot.1 = value;
         } else {
             self.fields.push((key, value));
@@ -52,12 +56,29 @@ impl LevelMetadata {
             .collect::<Vec<_>>()
             .join("\n")
     }
+    /// Дописывает текст к значению существующего ключа.
+    /// Используется для многострочных значений (продолжения с отступом).
+    pub fn append_to_value(&mut self, key: &str, addition: &str) {
+        if let Some(slot) = self
+            .fields
+            .iter_mut()
+            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+        {
+            if !slot.1.is_empty() {
+                slot.1.push(' ');
+            }
+            slot.1.push_str(addition);
+        } else {
+            self.fields.push((key.to_string(), addition.to_string()));
+        }
+    }
 }
 
+///1-based порядковый номер в файле (не Id)
 #[derive(Debug)]
 pub struct LevelError {
     pub(crate) level_index: usize,
-    pub(crate) kind: ErrorKind,
+    pub(crate) kind: StateError,
 }
 
 impl std::fmt::Display for LevelError {
@@ -72,22 +93,40 @@ impl std::error::Error for LevelError {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct Level {
+    pub state: State,
+    pub title: Option<String>,
+}
+
+impl Level {
+    pub fn new(state: State, title: Option<String>) -> Self {
+        Self { state, title }
+    }
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+}
 #[derive(Debug)]
 pub struct LevelSet {
     pub metadata: LevelMetadata,
-    pub levels: Vec<State>,
+    pub levels: Vec<Level>,
 }
 
 impl LevelSet {
-    pub fn new(metadata: LevelMetadata, levels: Vec<State>) -> Self {
+    pub fn new(metadata: LevelMetadata, levels: Vec<Level>) -> Self {
         Self { metadata, levels }
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = &State> {
+    pub fn iter(&self) -> impl Iterator<Item = &Level> {
         self.levels.iter()
     }
 
-    pub fn into_data(self) -> (LevelMetadata, Vec<State>) {
+    pub fn into_data(self) -> (LevelMetadata, Vec<Level>) {
         (self.metadata, self.levels)
+    }
+    /// Итератор только по состояниям (для тех, кому названия не нужны).
+    pub fn states(&self) -> impl Iterator<Item = &State> {
+        self.levels.iter().map(|l| &l.state)
     }
 }

@@ -1,7 +1,7 @@
 // src/game/text.rs
 // Разбор TXT-файла с уровнями
 
-use crate::game::level::{LevelError, LevelMetadata, LevelSet};
+use crate::game::level::{Level, LevelError, LevelMetadata, LevelSet};
 use crate::game::state::State;
 
 fn is_metadata_line(line: &str) -> bool {
@@ -18,120 +18,124 @@ fn is_metadata_line(line: &str) -> bool {
     t.contains(':')
 }
 
+/// Разбивает текст на шапку и тело карты.
+fn split_header(text: &str) -> (LevelMetadata, &str) {
+    let mut metadata = LevelMetadata::default();
+    let mut last_key: Option<String> = None;
+    let mut after_blank = false;
+    let mut offset = 0;
+
+    for line in text.split_inclusive('\n') {
+        let t = line.trim_start();
+        if t.is_empty() {
+            after_blank = true;
+            offset += line.len();
+            continue;
+        }
+        // продолжение значения (многострочные метаданные)
+        if !after_blank && (line.starts_with(' ') || line.starts_with('\t')) {
+            let first = t.chars().next();
+            let is_map_start = matches!(first, Some('#' | '.' | '$' | '*' | '@' | '+'));
+            if !is_map_start {
+                if let Some(ref key) = last_key {
+                    metadata.append_to_value(key, t.trim_end());
+                    offset += line.len();
+                    continue;
+                }
+            }
+        }
+        if is_metadata_line(line) {
+            if let Some((k, v)) = line.split_once(':') {
+                let k = k.trim().to_string();
+                metadata.insert(&k, v.trim());
+                last_key = Some(k);
+                after_blank = false;
+            }
+            offset += line.len();
+            continue;
+        }
+        break; // первая строка карты
+    }
+
+    (metadata, &text[offset..])
+}
+
 /// Итератор по уровням.
 pub struct LevelIter<'a> {
     lines: std::str::Lines<'a>,
-    pending: Option<String>, // строка, «возвращённая» обратно после парсинга шапки
     index: usize,
-    metadata: LevelMetadata,
-    header_parsed: bool,
 }
 
 impl<'a> LevelIter<'a> {
     pub fn new(text: &'a str) -> Self {
         Self {
             lines: text.lines(),
-            pending: None,
             index: 0,
-            metadata: LevelMetadata::default(),
-            header_parsed: false,
         }
-    }
-
-    /// Метаданные, собранные к моменту последнего вызова `next()`.
-    pub fn metadata(&self) -> &LevelMetadata {
-        &self.metadata
-    }
-
-    fn parse_header(&mut self) {
-        for line in self.lines.by_ref() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            if is_metadata_line(line) {
-                if let Some((key, value)) = line.split_once(':') {
-                    self.metadata.insert(key.trim(), value.trim());
-                }
-            } else {
-                self.pending = Some(line.to_string());
-                break;
-            }
-        }
-        self.header_parsed = true;
     }
 }
 
 impl<'a> Iterator for LevelIter<'a> {
-    type Item = Result<State, LevelError>;
+    type Item = Result<Level, LevelError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if !self.header_parsed {
-            self.parse_header();
-        }
-
-        // пропускаем пустые строки и метаданные до начала карты
         let mut block = String::new();
-        if let Some(line) = self.pending.take()
-            && !line.trim().is_empty()
-        {
-            block.push_str(&line);
-            block.push('\n');
-        }
-        loop {
-            match self.lines.next() {
-                None => break,
-                Some(line) => {
-                    let trimmed = line.trim_start();
-                    // границы: пустая строка, Title:, метаданные шапки
-                    let is_boundary = trimmed.is_empty() || is_metadata_line(line);
-                    if is_boundary {
-                        if block.is_empty() {
-                            continue; // ещё не начали карту — просто пропускаем
-                        } else {
-                            break; // карта закончилась
+        let mut title: Option<String> = None;
+
+        for line in self.lines.by_ref() {
+            let trimmed = line.trim_start();
+            if trimmed.is_empty() || is_metadata_line(line) {
+                if !block.is_empty() {
+                    // граница после карты: если это "Title: X",
+                    // то X — название только что прочитанного уровня
+                    if let Some(rest) = trimmed.strip_prefix("Title:") {
+                        let t = rest.trim();
+                        if !t.is_empty() {
+                            title = Some(t.to_string());
                         }
                     }
-                    block.push_str(line);
-                    block.push('\n');
+                    break;
                 }
+                continue; // пустые/метаданные до начала карты — пропускаем
             }
+            block.push_str(line);
+            block.push('\n');
         }
+
         if block.is_empty() {
             return None;
         }
 
         self.index += 1;
-        Some(State::parse(&block).map_err(|kind| LevelError {
-            level_index: self.index,
-            kind,
-        }))
+        Some(
+            State::parse(&block)
+                .map(|state| Level::new(state, title))
+                .map_err(|kind| LevelError {
+                    level_index: self.index,
+                    kind,
+                }),
+        )
     }
 }
 
 /// Ленивый парсер уровней.
 #[cfg(test)]
 pub fn parse_levels_iter(text: &str) -> LevelIter<'_> {
-    LevelIter::new(text)
+    LevelIter::new(split_header(text).1)
 }
 
 /// Один проход: возвращает и собранный набор, и все ошибки.
 pub fn scan_plain_levels(text: &str) -> (LevelSet, Vec<LevelError>) {
-    let mut it = LevelIter::new(text);
+    let (metadata, body) = split_header(text);
     let mut levels = Vec::new();
     let mut errors = Vec::new();
-    for res in it.by_ref() {
+    for res in LevelIter::new(body) {
         match res {
-            Ok(s) => levels.push(s),
+            Ok(level) => levels.push(level),
             Err(e) => errors.push(e),
         }
     }
-    // metadata() возвращает ссылку; LevelSet нужно владение.
-    // Метаданных мало (4 поля), clone() дешевле, чем усложнять API.
-    let set = LevelSet {
-        metadata: it.metadata().clone(),
-        levels,
-    };
-    (set, errors)
+    (LevelSet { metadata, levels }, errors)
 }
 
 pub fn parse_plain_levels(text: &str) -> Result<LevelSet, LevelError> {
@@ -150,7 +154,7 @@ pub fn validate_levels(text: &str) -> Vec<LevelError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::state::{ErrorKind, TileError};
+    use crate::game::state::{StateError, TileError};
 
     const LEVEL1: &str = r#"#######
 #     #
@@ -165,6 +169,13 @@ mod tests {
 #######"#;
 
     // --- parse_plain_levels / parse_levels ---
+
+    #[test]
+    fn parse_strips_bom_at_start() {
+        let text = "\u{FEFF}#####\n#@$.#\n#####";
+        let s = State::parse(text).unwrap();
+        assert_eq!(s.width(), 5);
+    }
 
     #[test]
     fn parses_good_level() {
@@ -183,7 +194,7 @@ mod tests {
         let err = parse_plain_levels(BAD_LEVEL).unwrap_err();
         assert!(matches!(
             err.kind,
-            ErrorKind::BoxGoalMismatch { boxes: 1, goals: 2 }
+            StateError::BoxGoalMismatch { boxes: 1, goals: 2 }
         ));
     }
 
@@ -274,6 +285,14 @@ Email: john.doe@example.com
         assert_eq!(set.metadata.get("Copyright"), Some("Someone"));
     }
 
+    #[test]
+    fn title_after_map_becomes_level_title() {
+        let text = "#####\n#@$.#\n#####\nTitle: First\n\n#####\n#@$.#\n#####\nTitle: Second";
+        let set = parse_plain_levels(text).unwrap();
+        assert_eq!(set.levels[0].title.as_deref(), Some("First"));
+        assert_eq!(set.levels[1].title.as_deref(), Some("Second"));
+    }
+
     // --- scan_plain_levels ---
 
     #[test]
@@ -359,11 +378,10 @@ Email: john.doe@example.com
     }
 
     #[test]
-    fn iter_exposes_metadata() {
-        let text = "Title: X\n\n#######\n#     #\n# @$. #\n#     #\n#######";
-        let mut it = parse_levels_iter(text);
-        let _ = it.next().unwrap();
-        assert_eq!(it.metadata().title(), Some("X"));
+    fn split_header_extracts_metadata() {
+        let (meta, body) = split_header("Title: X\n\n#######\n# @$. #\n#######");
+        assert_eq!(meta.title(), Some("X"));
+        assert!(body.starts_with("#######"));
     }
 
     // --- validate_levels ---
@@ -395,7 +413,7 @@ Email: john.doe@example.com
         assert_eq!(errs.len(), 1);
         assert_eq!(
             errs[0].kind,
-            ErrorKind::Tile {
+            StateError::Tile {
                 error: TileError::InvalidChar('X'),
                 row: 1,
                 col: 2,

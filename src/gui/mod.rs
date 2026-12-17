@@ -2,10 +2,10 @@
 mod errors;
 use errors::GuiError;
 use sokoban::game::{
-    GameSokoban,
-    level::{LevelMetadata, LevelSet},
-    loads::{LoadError, load_levels},
-    state::{Direction, State, StepOutcome, Tile},
+    level::{Level, LevelMetadata, LevelSet},
+    loads::load_levels,
+    play::GameSokoban,
+    state::{Direction, State, Tile},
 };
 
 use ggez::event::{self, EventHandler};
@@ -15,19 +15,21 @@ use ggez::{Context, ContextBuilder, GameResult};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 struct GuiApp {
-    levels: Vec<State>,
+    levels: Vec<Level>, // было Vec<State>
     metadata: LevelMetadata,
     game: GameSokoban,
+    current: usize,
 }
 
 impl GuiApp {
     pub fn new(_ctx: &mut Context, level_set: LevelSet) -> GuiApp {
-        let mut levels = level_set.levels;
-        let first_level = levels.remove(1);
+        let levels = level_set.levels;
+        let first_state = levels[0].state.clone();
         GuiApp {
             levels,
             metadata: level_set.metadata,
-            game: GameSokoban::new(first_level),
+            game: GameSokoban::new(first_state),
+            current: 0,
         }
     }
 }
@@ -106,9 +108,10 @@ impl EventHandler for GuiApp {
     }
 }
 
-pub fn run_game_gui(path: &str) -> Result<GameResult, GuiError> {
+pub fn run_game_gui(path: &str) -> Result<(), GuiError> {
     let levels_set = load_levels(path)?;
     let (mut ctx, event_loop) = ContextBuilder::new("sokoban", "Author").build()?;
     let game = GuiApp::new(&mut ctx, levels_set);
-    Ok(event::run(ctx, event_loop, game))
+    event::run(ctx, event_loop, game)?;
+    Ok(())
 }

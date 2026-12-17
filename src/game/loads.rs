@@ -8,6 +8,7 @@ use crate::game::xml::{ParseXmlError, parse_xml_levels, scan_xml_levels};
 pub enum CheckError {
     Xml(ParseXmlError),
     Text(LevelError),
+    NoLevels,
 }
 
 impl std::fmt::Display for CheckError {
@@ -15,6 +16,17 @@ impl std::fmt::Display for CheckError {
         match self {
             CheckError::Xml(e) => write!(f, "{e}"),
             CheckError::Text(e) => write!(f, "{e}"),
+            CheckError::NoLevels => write!(f, "Файл не содержит уровней"),
+        }
+    }
+}
+
+impl std::error::Error for CheckError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            CheckError::Xml(e) => Some(e),
+            CheckError::Text(e) => Some(e),
+            CheckError::NoLevels => None,
         }
     }
 }
@@ -31,34 +43,51 @@ impl CheckReport {
         self.errors.is_empty()
     }
 }
-fn looks_like_xml(text: &str) -> bool {
-    text.trim_start().starts_with("<?xml")
+
+/// Снимает UTF-8 BOM, если он есть в начале строки.
+/// `\u{FEFF}` не считается whitespace, поэтому `trim_start()` его не убирает.
+fn strip_bom(text: &str) -> &str {
+    text.strip_prefix('\u{FEFF}').unwrap_or(text)
 }
+
+/// Формат определяется по первому непробельному символу после BOM:
+/// `<` — XML (с прологом `<?xml` или без него), иначе plain-text.
+fn looks_like_xml(text: &str) -> bool {
+    strip_bom(text).trim_start().starts_with('<')
+}
+
 pub fn check_levels_file(path: &str) -> Result<CheckReport, std::io::Error> {
     let text = std::fs::read_to_string(path)?;
+    Ok(check_levels_from_str(&text))
+}
+
+pub fn check_levels_from_str(text: &str) -> CheckReport {
+    let text = strip_bom(text);
 
     if text.trim().is_empty() {
-        return Ok(CheckReport {
+        return CheckReport {
             level_count: None,
             title: None,
-            errors: vec![], // «файл пуст» — не ошибка парсинга, а пустой файл;
-        });
+            errors: vec![CheckError::NoLevels],
+        };
     }
 
-    if looks_like_xml(&text) {
-        let (set, errors) = scan_xml_levels(&text);
-        Ok(CheckReport {
-            level_count: Some(set.levels.len()),
-            title: set.metadata.title().map(str::to_owned),
-            errors: errors.into_iter().map(CheckError::Xml).collect(),
-        })
+    let (set, errors): (LevelSet, Vec<CheckError>) = if looks_like_xml(text) {
+        let (set, errs) = scan_xml_levels(text);
+        (set, errs.into_iter().map(CheckError::Xml).collect())
     } else {
-        let (set, errors) = scan_plain_levels(&text);
-        Ok(CheckReport {
-            level_count: Some(set.levels.len()),
-            title: set.metadata.title().map(str::to_owned),
-            errors: errors.into_iter().map(CheckError::Text).collect(),
-        })
+        let (set, errs) = scan_plain_levels(text);
+        (set, errs.into_iter().map(CheckError::Text).collect())
+    };
+
+    let mut errors = errors;
+    if set.levels.is_empty() && errors.is_empty() {
+        errors.push(CheckError::NoLevels);
+    }
+    CheckReport {
+        level_count: Some(set.levels.len()),
+        title: set.metadata.title().map(str::to_owned),
+        errors,
     }
 }
 
@@ -67,6 +96,7 @@ pub enum LoadError {
     Io(std::io::Error),
     Plain(LevelError),
     Xml(ParseXmlError),
+    NoLevels,
 }
 
 impl std::fmt::Display for LoadError {
@@ -75,10 +105,20 @@ impl std::fmt::Display for LoadError {
             LoadError::Io(e) => write!(f, "Ошибка ввода-вывода: {}", e),
             LoadError::Plain(e) => write!(f, "Ошибка в разборе текстового файла уровней: {}", e),
             LoadError::Xml(e) => write!(f, "Ошибка в разборе XML-файла уровней: {}", e),
+            LoadError::NoLevels => write!(f, "Файл не содержит уровней"),
         }
     }
 }
-impl std::error::Error for LoadError {}
+impl std::error::Error for LoadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            LoadError::Io(e) => Some(e),
+            LoadError::Plain(e) => Some(e),
+            LoadError::Xml(e) => Some(e),
+            LoadError::NoLevels => None,
+        }
+    }
+}
 
 impl From<std::io::Error> for LoadError {
     fn from(e: std::io::Error) -> Self {
@@ -103,9 +143,162 @@ pub fn load_levels(path: &str) -> Result<LevelSet, LoadError> {
 }
 
 pub fn load_levels_from_str(text: &str) -> Result<LevelSet, LoadError> {
-    if looks_like_xml(text) {
-        Ok(parse_xml_levels(text)?)
+    let text = strip_bom(text);
+    let set = if looks_like_xml(text) {
+        parse_xml_levels(text)?
     } else {
-        Ok(parse_plain_levels(text)?)
+        parse_plain_levels(text)?
+    };
+    if set.levels.is_empty() {
+        return Err(LoadError::NoLevels);
+    }
+    Ok(set)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn xml_without_prolog_is_detected() {
+        let xml = "<SokobanLevels><LevelCollection>\
+            <Level Id=\"1\" Width=\"5\" Height=\"3\">\
+            <L>#####</L><L>#@$.#</L><L>#####</L>\
+            </Level></LevelCollection></SokobanLevels>";
+        assert!(looks_like_xml(xml));
+        let set = load_levels_from_str(xml).unwrap();
+        assert_eq!(set.levels.len(), 1);
+    }
+
+    #[test]
+    fn bom_is_stripped_for_xml() {
+        let xml = "\u{FEFF}<?xml version=\"1.0\"?><SokobanLevels>\
+<LevelCollection><Level Id=\"1\" Width=\"5\" Height=\"3\">\
+<L>#####</L><L>#@$.#</L><L>#####</L>\
+</Level></LevelCollection></SokobanLevels>"
+            .to_string();
+        let set = load_levels_from_str(&xml).unwrap();
+        assert_eq!(set.levels.len(), 1);
+    }
+
+    #[test]
+    fn bom_is_stripped_for_plain_text() {
+        let text = "\u{FEFF}#######\n#     #\n# @$. #\n#     #\n#######";
+        let set = load_levels_from_str(text).unwrap();
+        assert_eq!(set.levels.len(), 1);
+    }
+
+    #[test]
+    fn bom_only_file_is_empty() {
+        // "\u{FEFF}" — не whitespace для trim(), но strip_bom даёт ""
+        let text = strip_bom("\u{FEFF}");
+        assert!(text.trim().is_empty());
+    }
+
+    #[test]
+    fn plain_text_starting_with_metadata_is_not_xml() {
+        let text = "Title: X\n\n#######\n#     #\n# @$. #\n#     #\n#######";
+        assert!(!looks_like_xml(text));
+    }
+    #[test]
+    fn load_rejects_empty_text() {
+        assert!(matches!(load_levels_from_str(""), Err(LoadError::NoLevels)));
+    }
+
+    #[test]
+    fn load_rejects_whitespace_only() {
+        assert!(matches!(
+            load_levels_from_str("   \n\n  \n"),
+            Err(LoadError::NoLevels)
+        ));
+    }
+
+    #[test]
+    fn load_rejects_xml_without_levels() {
+        let xml = "<?xml version=\"1.0\"?><SokobanLevels/>";
+        assert!(matches!(
+            load_levels_from_str(xml),
+            Err(LoadError::NoLevels)
+        ));
+    }
+
+    #[test]
+    fn load_rejects_metadata_only_text() {
+        let text = "Title: X\nAuthor: Y\n";
+        assert!(matches!(
+            load_levels_from_str(text),
+            Err(LoadError::NoLevels)
+        ));
+    }
+
+    #[test]
+    fn load_accepts_one_valid_level() {
+        let text = "#####\n#@$.#\n#####";
+        let set = load_levels_from_str(text).unwrap();
+        assert_eq!(set.levels.len(), 1);
+    }
+
+    #[test]
+    fn check_empty_file_reports_no_levels() {
+        let report = check_levels_from_str("");
+        assert!(!report.is_ok());
+        assert_eq!(report.errors.len(), 1);
+        assert!(matches!(report.errors[0], CheckError::NoLevels));
+        assert!(report.level_count.is_none());
+    }
+
+    #[test]
+    fn check_xml_without_levels_reports_no_levels() {
+        let xml = "<?xml version=\"1.0\"?><SokobanLevels/>";
+        let report = check_levels_from_str(xml);
+        assert!(!report.is_ok());
+        assert!(matches!(report.errors.as_slice(), [CheckError::NoLevels]));
+        assert_eq!(report.level_count, Some(0));
+    }
+
+    #[test]
+    fn check_metadata_only_reports_no_levels() {
+        let text = "Title: X\n\n";
+        let report = check_levels_from_str(text);
+        assert!(!report.is_ok());
+        assert!(matches!(report.errors.as_slice(), [CheckError::NoLevels]));
+    }
+
+    #[test]
+    fn check_does_not_duplicate_no_levels_when_parse_errors_present() {
+        // битый XML: есть ошибка парсинга, уровней нет — NoLevels не добавляем
+        let xml = "<?xml version=\"1.0\"?><SokobanLevels><Level><L>bad</L></Level></SokobanLevels>";
+        let report = check_levels_from_str(xml);
+        assert!(!report.is_ok());
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| matches!(e, CheckError::Xml(_)))
+        );
+        assert!(
+            !report
+                .errors
+                .iter()
+                .any(|e| matches!(e, CheckError::NoLevels))
+        );
+    }
+
+    #[test]
+    fn check_reports_parse_errors_and_no_levels_not_both() {
+        // 2 битых уровня, 0 валидных → только ошибки парсинга
+        let xml = r#"<?xml version="1.0"?>
+<SokobanLevels>
+  <LevelCollection>
+    <Level Id="1" Width="5" Height="5"><L>#####</L><L>#@X#</L><L>#####</L></Level>
+    <Level Id="2" Width="5" Height="5"><L>#####</L><L>#@X#</L><L>#####</L></Level>
+  </LevelCollection>
+</SokobanLevels>"#;
+        let report = check_levels_from_str(xml);
+        assert!(!report.is_ok());
+        assert!(
+            !report
+                .errors
+                .iter()
+                .any(|e| matches!(e, CheckError::NoLevels))
+        );
     }
 }
