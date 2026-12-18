@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 exclude = ["pack-project.ps1"]
 license = "MIT OR Apache-2.0"
-author = ["Andrey Alchin (derzaut) <belphegor_@bk.ru>"]
+authors = ["Andrey Alchin (derzaut) <belphegor_@bk.ru>"]
 
 [lib]
 path = "src/lib.rs"

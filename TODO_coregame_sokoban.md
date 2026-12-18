@@ -219,3 +219,9 @@ pub use play::GameSokoban;
   `ctx` передаётся в `EventHandler`-методы.
 - **Не** заменять `LevelError` на `ErrorKind` в `LevelIter` — `LevelError`
   несёт `level_index`, который `ErrorKind` не знает.
+  
+- **Не** ставить Anthropic или Claude в Copyright (c) — это неверно юридически.
+
+- **Не** использовать логотип Anthropic — это их товарный знак.
+
+- **Не** писать «Claude — соавтор» — ИИ не может быть соавтором в смысле copyright.

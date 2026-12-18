@@ -1,5 +1,9 @@
 # Sokoban
 
+<p align="center">
+  <img src="assets/logo.png" width="260" alt="Sokoban — blueprint logo">
+</p>
+
 ## Оглавление
 - [Описание](#описание)
 - [Сборка и запуск](#сборка-и-запуск)
@@ -157,4 +161,23 @@ sokoban/
 Проект распространяется под двойной лицензией
 [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE) на ваш выбор.
 
-Автор: Andrey Alchin aka derzaut.
+Автор: **Andrey Alchin** ([derzaut](https://github.com/derzaut)) — код и дизайн
+
+## Авторы уровней
+
+- `Banja_Koviljaca.txt` / `.slc` — Zivojin Trifunovic
+  (zivojintrifunovic21@gmail.com)
+- `chrysalis_collection.txt` — автор коллекции указан в шапке файла
+
+## Благодарности
+
+Код и ревью делались при участии ИИ-ассистентов:
+
+- **Deepseek** ([chat.deepseek.com](https://chat.deepseek.com)) - для обзора кода, разбора ошибок и обсуждения архитектуры.
+- **Alice AI** ([alice.yandex.ru](https://alice.yandex.ru)) — ревью, тесты и моральная поддержка ������
+- **Qwen** (Alibaba Group) — дизайн уровней, прототип интерфейса на Iced (`prototype/Qwen_rust_iced.rs`),
+  прототип на ggez, код-ревью ядра и парсеров.
+
+<p align="center">
+  <img src="assets/alice.jpeg" width="96" alt="Alice AI">
+</p>
