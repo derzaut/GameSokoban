@@ -165,4 +165,7 @@ sokoban/
 
 ## Лицензия
 
-См. `LICENSE` (если есть). Автор: Andrey Alchin aka derzaut.
+Проект распространяется под двойной лицензией
+[MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE) на ваш выбор.
+
+Автор: Andrey Alchin aka derzaut.
