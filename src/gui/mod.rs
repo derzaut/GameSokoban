@@ -17,7 +17,6 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 
 struct GuiApp {
     levels: Vec<Level>,
-    //metadata: LevelMetadata,
     game: GameSokoban,
     current: usize,
     dt: std::time::Duration,
@@ -120,6 +119,17 @@ impl GuiApp {
             &title_text,
             graphics::DrawParam::default().dest([area.x + 16.0, area.y + 16.0]),
         );
+        // 2.1 Количество уровней (текущий и всего)
+        let num_levels = format!("{}/{}", self.current + 1, self.levels.len());
+        let num_text = Text::new(
+            TextFragment::new(num_levels.to_string())
+                .scale(18.0)
+                .color(Color::WHITE),
+        );
+        canvas.draw(
+            &num_text,
+            graphics::DrawParam::default().dest([area.x + 16.0, area.y + 36.0]),
+        );
 
         // 3. Счётчики
         let moves = format!("Ходов: {}", self.game.moves());
@@ -136,11 +146,11 @@ impl GuiApp {
         );
         canvas.draw(
             &moves_text,
-            graphics::DrawParam::default().dest([area.x + 16.0, area.y + 60.0]),
+            graphics::DrawParam::default().dest([area.x + 16.0, area.y + 70.0]),
         );
         canvas.draw(
             &pushes_text,
-            graphics::DrawParam::default().dest([area.x + 16.0, area.y + 84.0]),
+            graphics::DrawParam::default().dest([area.x + 16.0, area.y + 94.0]),
         );
 
         // 4. Статус победы
@@ -157,7 +167,7 @@ impl GuiApp {
             );
             canvas.draw(
                 &win,
-                graphics::DrawParam::default().dest([area.x + 16.0, area.y + 130.0]),
+                graphics::DrawParam::default().dest([area.x + 16.0, area.y + 140.0]),
             );
         }
         // Информация по коллекции (если есть)

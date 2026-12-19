@@ -153,6 +153,7 @@ pub fn validate_levels(text: &str) -> Vec<LevelError> {
 mod tests {
     use super::*;
     use crate::game::state::{StateError, TileError};
+    use std::error::Error;
 
     const LEVEL1: &str = r#"#######
 #     #
@@ -234,6 +235,10 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("уровень #1"), "msg = {msg}");
         assert!(msg.contains("коробок"), "msg = {msg}");
+
+        // LevelError::source() → Some(&StateError)
+        let src = err.source().expect("LevelError должен иметь source");
+        assert!(src.downcast_ref::<StateError>().is_some());
     }
 
     // --- метаданные ---
@@ -305,6 +310,7 @@ Email: john.doe@example.com
     fn scan_collects_all_errors_and_valid_levels() {
         let text = format!("{LEVEL1}\n\n{BAD_LEVEL}\n\n{BAD_LEVEL}");
         let (set, errors) = scan_plain_levels(&text);
+        assert_eq!(validate_levels(&text).len(), errors.len());
         assert_eq!(set.levels.len(), 1); // только валидный
         assert_eq!(errors.len(), 2);
         assert_eq!(errors[0].level_index, 2);
@@ -391,15 +397,6 @@ Email: john.doe@example.com
     }
 
     #[test]
-    fn validate_returns_all_errors() {
-        let text = format!("{LEVEL1}\n\n{BAD_LEVEL}\n\n{BAD_LEVEL}");
-        let errs = validate_levels(&text);
-        assert_eq!(errs.len(), 2);
-        assert_eq!(errs[0].level_index, 2);
-        assert_eq!(errs[1].level_index, 3);
-    }
-
-    #[test]
     fn validate_returns_empty_for_empty_text() {
         assert!(validate_levels("").is_empty());
     }
@@ -417,5 +414,125 @@ Email: john.doe@example.com
                 col: 2,
             }
         );
+    }
+    // --- согласованность scan / parse / validate ---
+
+    #[test]
+    fn scan_parse_validate_agree_on_valid_input() {
+        let text = format!("{LEVEL1}\n\n{LEVEL1}");
+        let (set, scan_errors) = scan_plain_levels(&text);
+
+        assert_eq!(set.levels.len(), 2);
+        assert!(scan_errors.is_empty());
+
+        let parsed = parse_plain_levels(&text).unwrap();
+        assert_eq!(parsed.levels.len(), set.levels.len());
+        assert_eq!(parsed.metadata.title(), set.metadata.title());
+
+        let validated = validate_levels(&text);
+        assert!(validated.is_empty());
+    }
+
+    #[test]
+    fn scan_parse_validate_agree_on_bad_input() {
+        let text = format!("{LEVEL1}\n\n{BAD_LEVEL}\n\n{BAD_LEVEL}");
+        let (set, scan_errors) = scan_plain_levels(&text);
+
+        // scan: 1 валидный, 2 ошибки
+        assert_eq!(set.levels.len(), 1);
+        assert_eq!(scan_errors.len(), 2);
+
+        // parse: падает на первой ошибке (уровень #2)
+        let parse_err = parse_plain_levels(&text).unwrap_err();
+        assert_eq!(parse_err.level_index, scan_errors[0].level_index);
+        assert_eq!(parse_err.kind, scan_errors[0].kind);
+
+        // validate: все ошибки, как scan
+        let validated = validate_levels(&text);
+        assert_eq!(validated.len(), scan_errors.len());
+        assert_eq!(validated[0].level_index, scan_errors[0].level_index);
+        assert_eq!(validated[1].level_index, scan_errors[1].level_index);
+    }
+
+    #[test]
+    fn scan_parse_validate_agree_on_empty_input() {
+        let (set, scan_errors) = scan_plain_levels("");
+        assert!(set.levels.is_empty());
+        assert!(scan_errors.is_empty());
+
+        assert!(parse_plain_levels("").unwrap().levels.is_empty());
+        assert!(validate_levels("").is_empty());
+    }
+
+    #[test]
+    fn scan_and_validate_return_same_errors_in_same_order() {
+        let text = format!("{BAD_LEVEL}\n\n{LEVEL1}\n\n{BAD_LEVEL}");
+        let (_, scan_errors) = scan_plain_levels(&text);
+        let validated = validate_levels(&text);
+
+        assert_eq!(scan_errors.len(), validated.len());
+        for (a, b) in scan_errors.iter().zip(&validated) {
+            assert_eq!(a.level_index, b.level_index);
+            assert_eq!(a.kind, b.kind);
+        }
+    }
+
+    #[test]
+    fn parse_returns_first_error_from_scan() {
+        // на любом входе с ошибками parse возвращает именно первую из scan
+        let text = format!("{BAD_LEVEL}\n\n{BAD_LEVEL}\n\n{LEVEL1}");
+        let (_, scan_errors) = scan_plain_levels(&text);
+        let parse_err = parse_plain_levels(&text).unwrap_err();
+
+        assert_eq!(parse_err.level_index, scan_errors[0].level_index);
+    }
+
+    #[test]
+    fn scan_metadata_matches_parse_metadata() {
+        let text = "Title: My Levels\nAuthor: John Doe\n\n\
+            #######\n#     #\n# @$. #\n#     #\n#######";
+        let (scan_set, _) = scan_plain_levels(text);
+        let parsed = parse_plain_levels(text).unwrap();
+
+        assert_eq!(scan_set.metadata.title(), parsed.metadata.title());
+        assert_eq!(scan_set.metadata.author(), parsed.metadata.author());
+    }
+    #[test]
+    fn map_with_leading_spaces_after_blank_is_not_continuation() {
+        let text = "\
+Title: X
+Description: first line
+             second line
+
+   #####
+   #@$.#
+   #####";
+        let (meta, body) = split_header(text);
+
+        // continuation «second line» (без пустой строки перед ним) — склеивается
+        assert_eq!(meta.title(), Some("X"));
+        assert_eq!(meta.description(), Some("first line second line"));
+
+        // карта с отступом после пустой строки — НЕ continuation,
+        // а начало тела
+        assert!(
+            body.starts_with("   #####"),
+            "body должен начинаться с отступленной карты, получили: {body:?}"
+        );
+    }
+    #[test]
+    fn indented_non_map_line_after_blank_is_not_continuation() {
+        let text = "\
+Title: X
+Description: first
+
+  something else";
+        let (meta, body) = split_header(text);
+
+        assert_eq!(meta.title(), Some("X"));
+        assert_eq!(meta.description(), Some("first"));
+
+        // «  something else» не map-символ, но after_blank=true → не continuation
+        assert!(body.starts_with("  something else"), "body = {body:?}");
     }
 }

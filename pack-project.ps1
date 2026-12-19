@@ -3,7 +3,8 @@ param(
     [string]$Root = ".",
     [string]$Out  = "project-bundle.txt",
     [string[]]$Include = @("*.rs", "Cargo.toml", "*.md", ".gitignore", "*.txt"),
-    [string[]]$ExcludeDirs = @("target", ".git", "node_modules", "project-bundle.txt", "project-checks.txt"),
+    [string[]]$ExcludeDirs = @("target", ".git", "node_modules", "project-bundle.txt", "project-checks.txt",
+    "prototype"),
     [switch]$RunChecks,                     # ? включаем проверки
     [string]$ChecksCwd = $null,             # где запускать cargo (по умолчанию $Root)
     [string]$ChecksOut = "project-checks.txt" # куда писать вывод проверок

@@ -445,6 +445,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::error::Error;
     #[test]
     fn walk_into_floor_moves_without_push() {
         let mut s = State::parse(include_str!("../tests/01.txt")).unwrap();
@@ -607,18 +608,21 @@ mod tests {
     fn parse_no_player() {
         let err = State::parse("#####\n# $.#\n#####").unwrap_err();
         assert!(matches!(err, StateError::NoPlayer));
+        assert!(err.source().is_none());
     }
 
     #[test]
     fn parse_multiple_players() {
         let err = State::parse("#####\n#+$@#\n#####").unwrap_err();
         assert!(matches!(err, StateError::MultiplePlayers { count: 2 }));
+        assert!(err.source().is_none());
     }
 
     #[test]
     fn parse_no_boxes() {
         let err = State::parse("#####\n# @.#\n#####").unwrap_err();
         assert!(matches!(err, StateError::NoBoxes));
+        assert!(err.source().is_none());
     }
 
     #[test]
@@ -628,6 +632,7 @@ mod tests {
             err,
             StateError::BoxGoalMismatch { boxes: 1, goals: 2 }
         ));
+        assert!(err.source().is_none());
     }
 
     #[test]
@@ -647,6 +652,9 @@ mod tests {
                 col: 2,
             }
         ));
+        // source() → Some(&TileError)
+        let src = err.source().expect("Tile должен иметь source");
+        assert!(src.downcast_ref::<TileError>().is_some());
     }
     #[test]
     fn boxes_off_goal_counts_boxes_not_on_goal() {

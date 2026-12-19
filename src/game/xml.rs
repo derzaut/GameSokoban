@@ -16,13 +16,14 @@ enum MetaTag {
     Author,
 }
 
-///1-based порядковый номер в файле (не Id)
+/// 1-based порядковый номер в файле (не Id)
 #[derive(Debug)]
 pub enum ParseXmlError {
     Xml(XmlError),
     Level(LevelError),
     LevelMismatch {
         level_index: usize,
+        level_id: Option<String>,
         name: String,
         current: usize,
         expected: usize,
@@ -36,13 +37,18 @@ impl std::fmt::Display for ParseXmlError {
             ParseXmlError::Level(e) => write!(f, "{e}"),
             ParseXmlError::LevelMismatch {
                 level_index,
+                level_id,
                 name,
                 current,
                 expected,
             } => {
+                let suffix = match level_id {
+                    Some(id) => format!(" (Id={id})"),
+                    None => String::new(),
+                };
                 write!(
                     f,
-                    "Уровень {level_index} ({name}): размер {current} != {expected}"
+                    "уровень #{level_index}{suffix} ({name}): размер {current} != {expected}"
                 )
             }
         }
@@ -55,6 +61,36 @@ impl std::error::Error for ParseXmlError {
             ParseXmlError::Xml(e) => Some(e),
             ParseXmlError::Level(e) => Some(e),
             ParseXmlError::LevelMismatch { .. } => None,
+        }
+    }
+}
+
+impl PartialEq for ParseXmlError {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (ParseXmlError::Xml(a), ParseXmlError::Xml(b)) => {
+                // quick_xml::Error не PartialEq — сравниваем по Display.
+                // Для тестов этого достаточно: одинаковые ошибки дают одинаковую строку.
+                a.to_string() == b.to_string()
+            }
+            (ParseXmlError::Level(a), ParseXmlError::Level(b)) => a == b,
+            (
+                ParseXmlError::LevelMismatch {
+                    level_index: li1,
+                    level_id: lid1,
+                    name: n1,
+                    current: c1,
+                    expected: e1,
+                },
+                ParseXmlError::LevelMismatch {
+                    level_index: li2,
+                    level_id: lid2,
+                    name: n2,
+                    current: c2,
+                    expected: e2,
+                },
+            ) => li1 == li2 && lid1 == lid2 && n1 == n2 && c1 == c2 && e1 == e2,
+            _ => false,
         }
     }
 }
@@ -171,6 +207,7 @@ fn scan_xml(text: &str, set: &mut LevelSet, errors: &mut Vec<ParseXmlError>) {
                     {
                         errors.push(ParseXmlError::LevelMismatch {
                             level_index: index,
+                            level_id: level_id.clone(),
                             name: "height".into(),
                             current: lines.len(),
                             expected: h,
@@ -183,6 +220,7 @@ fn scan_xml(text: &str, set: &mut LevelSet, errors: &mut Vec<ParseXmlError>) {
                     {
                         errors.push(ParseXmlError::LevelMismatch {
                             level_index: index,
+                            level_id: level_id.clone(),
                             name: "width".into(),
                             current: max_w,
                             expected: w,
@@ -244,6 +282,7 @@ pub(crate) fn validate_xml_levels(text: &str) -> Vec<ParseXmlError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::error::Error;
 
     const XML_OK: &str = r#"<?xml version="1.0"?>
 <SokobanLevels>
@@ -321,26 +360,24 @@ mod tests {
         assert!(parse_xml_levels(XML_TWO_BAD).is_err());
     }
 
-    #[test]
-    fn parse_ok_has_no_mismatch() {
-        let set = parse_xml_levels(XML_OK).unwrap();
-        assert_eq!(set.levels.len(), 1);
-    }
-
     // --- validate_xml_levels ---
 
     #[test]
     fn validate_collects_all_errors() {
         let errs = validate_xml_levels(XML_TWO_BAD);
         assert!(!errs.is_empty());
-        // первый уровень: height 5 != 4
-        // второй уровень: height 5 != 3 + InvalidChar('X')
-        assert!(
-            errs.iter().any(
-                |e| matches!(e, ParseXmlError::LevelMismatch { name, .. } if name == "height")
-            )
-        );
-        assert!(errs.iter().any(|e| matches!(e, ParseXmlError::Level(_))));
+
+        let level_mismatch = errs
+            .iter()
+            .find(|e| matches!(e, ParseXmlError::LevelMismatch { name, .. } if name == "height"))
+            .expect("должен быть LevelMismatch по height");
+        assert!(level_mismatch.source().is_none());
+
+        let level_err = errs
+            .iter()
+            .find(|e| matches!(e, ParseXmlError::Level(_)))
+            .expect("должна быть Level-ошибка");
+        assert!(level_err.source().is_some());
     }
 
     #[test]
@@ -355,17 +392,21 @@ mod tests {
         match &errs[0] {
             ParseXmlError::LevelMismatch {
                 level_index,
+                level_id,
                 name,
                 current,
                 expected,
             } => {
                 assert_eq!(*level_index, 1);
+                assert_eq!(level_id, &Some("1".into()));
                 assert_eq!(name, "height");
                 assert_eq!(*current, 4);
                 assert_eq!(*expected, 5);
             }
             other => panic!("ожидали LevelMismatch, получили {other:?}"),
         }
+        // LevelMismatch — без источника
+        assert!(errs[0].source().is_none());
     }
 
     #[test]
@@ -439,7 +480,11 @@ mod tests {
     fn broken_xml_yields_xml_error() {
         let text = "<?xml version=\"1.0\"?><SokobanLevels><Level></SokobanLevels>";
         let errs = validate_xml_levels(text);
-        assert!(errs.iter().any(|e| matches!(e, ParseXmlError::Xml(_))));
+        let xml_err = errs
+            .iter()
+            .find(|e| matches!(e, ParseXmlError::Xml(_)))
+            .expect("должна быть Xml-ошибка");
+        assert!(xml_err.source().is_some());
     }
 
     #[test]
@@ -447,5 +492,86 @@ mod tests {
         let (set, errors) = scan_xml_levels("<?xml version=\"1.0\"?><SokobanLevels/>");
         assert!(set.levels.is_empty());
         assert!(errors.is_empty());
+    }
+    // --- согласованность scan / parse / validate ---
+
+    #[test]
+    fn scan_parse_validate_agree_on_valid_xml() {
+        let (set, scan_errors) = scan_xml_levels(XML_OK);
+
+        assert_eq!(set.levels.len(), 1);
+        assert!(scan_errors.is_empty());
+
+        let parsed = parse_xml_levels(XML_OK).unwrap();
+        assert_eq!(parsed.levels.len(), set.levels.len());
+        assert_eq!(parsed.metadata.title(), set.metadata.title());
+
+        let validated = validate_xml_levels(XML_OK);
+        assert!(validated.is_empty());
+    }
+
+    #[test]
+    fn scan_parse_validate_agree_on_bad_xml() {
+        let (set, scan_errors) = scan_xml_levels(XML_TWO_BAD);
+
+        // scan: 0 валидных, ≥ 2 ошибок
+        assert!(set.levels.is_empty());
+        assert!(scan_errors.len() >= 2);
+
+        // parse: первая ошибка из scan
+        let parse_err = parse_xml_levels(XML_TWO_BAD).unwrap_err();
+        assert_eq!(parse_err, scan_errors[0]);
+
+        // validate: столько же ошибок, что scan
+        let validated = validate_xml_levels(XML_TWO_BAD);
+        assert_eq!(validated.len(), scan_errors.len());
+    }
+
+    #[test]
+    fn scan_and_validate_return_same_errors_in_same_order() {
+        let (_, scan_errors) = scan_xml_levels(XML_TWO_BAD);
+        let validated = validate_xml_levels(XML_TWO_BAD);
+
+        assert_eq!(scan_errors.len(), validated.len());
+        for (a, b) in scan_errors.iter().zip(&validated) {
+            assert_eq!(a, b);
+        }
+    }
+
+    #[test]
+    fn scan_parse_validate_agree_on_empty_xml() {
+        let text = "<?xml version=\"1.0\"?><SokobanLevels/>";
+        let (set, scan_errors) = scan_xml_levels(text);
+
+        assert!(set.levels.is_empty());
+        assert!(scan_errors.is_empty());
+
+        let parsed = parse_xml_levels(text).unwrap();
+        assert!(parsed.levels.is_empty());
+
+        assert!(validate_xml_levels(text).is_empty());
+    }
+
+    #[test]
+    fn parse_returns_first_error_from_scan() {
+        // на битом XML parse возвращает первую из scan
+        let (_, scan_errors) = scan_xml_levels(XML_TWO_BAD);
+        let parse_err = parse_xml_levels(XML_TWO_BAD).unwrap_err();
+
+        assert_eq!(parse_err, scan_errors[0]);
+    }
+
+    #[test]
+    fn scan_metadata_matches_parse_metadata() {
+        let (scan_set, _) = scan_xml_levels(XML_OK);
+        let parsed = parse_xml_levels(XML_OK).unwrap();
+
+        assert_eq!(scan_set.metadata.title(), parsed.metadata.title());
+        assert_eq!(
+            scan_set.metadata.description(),
+            parsed.metadata.description()
+        );
+        assert_eq!(scan_set.metadata.author(), parsed.metadata.author());
+        assert_eq!(scan_set.metadata.email(), parsed.metadata.email());
     }
 }

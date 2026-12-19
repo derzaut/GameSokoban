@@ -4,7 +4,7 @@ use crate::game::level::{LevelError, LevelSet};
 use crate::game::text::{parse_plain_levels, scan_plain_levels};
 use crate::game::xml::{ParseXmlError, parse_xml_levels, scan_xml_levels};
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum CheckError {
     Xml(ParseXmlError),
     Text(LevelError),
@@ -31,9 +31,13 @@ impl std::error::Error for CheckError {
     }
 }
 
+/// Отчёт о проверке уровня.
+/// `level_count` — количество уровней в файле, если оно определено
+/// `title` — заголовок уровня, если он определён
+/// `errors` — ошибки, если они есть
 #[derive(Debug)]
 pub struct CheckReport {
-    pub level_count: Option<usize>,
+    pub level_count: usize,
     pub title: Option<String>,
     pub errors: Vec<CheckError>,
 }
@@ -66,7 +70,7 @@ pub fn check_levels_from_str(text: &str) -> CheckReport {
 
     if text.trim().is_empty() {
         return CheckReport {
-            level_count: None,
+            level_count: 0,
             title: None,
             errors: vec![CheckError::NoLevels],
         };
@@ -85,7 +89,7 @@ pub fn check_levels_from_str(text: &str) -> CheckReport {
         errors.push(CheckError::NoLevels);
     }
     CheckReport {
-        level_count: Some(set.levels.len()),
+        level_count: set.levels.len(),
         title: set.metadata.title().map(str::to_owned),
         errors,
     }
@@ -141,7 +145,7 @@ pub fn load_levels(path: &str) -> Result<LevelSet, LoadError> {
     let text = std::fs::read_to_string(path)?;
     load_levels_from_str(&text)
 }
-
+/// Загружает уровни из строки.
 pub fn load_levels_from_str(text: &str) -> Result<LevelSet, LoadError> {
     let text = strip_bom(text);
     let set = if looks_like_xml(text) {
@@ -157,6 +161,7 @@ pub fn load_levels_from_str(text: &str) -> Result<LevelSet, LoadError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::error::Error;
     #[test]
     fn xml_without_prolog_is_detected() {
         let xml = "<SokobanLevels><LevelCollection>\
@@ -200,33 +205,32 @@ mod tests {
     }
     #[test]
     fn load_rejects_empty_text() {
-        assert!(matches!(load_levels_from_str(""), Err(LoadError::NoLevels)));
+        let err = load_levels_from_str("").unwrap_err();
+        assert!(matches!(err, LoadError::NoLevels));
+        assert!(err.source().is_none());
     }
 
     #[test]
     fn load_rejects_whitespace_only() {
-        assert!(matches!(
-            load_levels_from_str("   \n\n  \n"),
-            Err(LoadError::NoLevels)
-        ));
+        let err = load_levels_from_str("   \n\n  \n").unwrap_err();
+        assert!(matches!(err, LoadError::NoLevels));
+        assert!(err.source().is_none());
     }
 
     #[test]
     fn load_rejects_xml_without_levels() {
         let xml = "<?xml version=\"1.0\"?><SokobanLevels/>";
-        assert!(matches!(
-            load_levels_from_str(xml),
-            Err(LoadError::NoLevels)
-        ));
+        let err = load_levels_from_str(xml).unwrap_err();
+        assert!(matches!(err, LoadError::NoLevels));
+        assert!(err.source().is_none());
     }
 
     #[test]
     fn load_rejects_metadata_only_text() {
         let text = "Title: X\nAuthor: Y\n";
-        assert!(matches!(
-            load_levels_from_str(text),
-            Err(LoadError::NoLevels)
-        ));
+        let err = load_levels_from_str(text).unwrap_err();
+        assert!(matches!(err, LoadError::NoLevels));
+        assert!(err.source().is_none());
     }
 
     #[test]
@@ -242,7 +246,8 @@ mod tests {
         assert!(!report.is_ok());
         assert_eq!(report.errors.len(), 1);
         assert!(matches!(report.errors[0], CheckError::NoLevels));
-        assert!(report.level_count.is_none());
+        assert!(report.errors[0].source().is_none());
+        assert_eq!(report.level_count, 0);
     }
 
     #[test]
@@ -251,7 +256,7 @@ mod tests {
         let report = check_levels_from_str(xml);
         assert!(!report.is_ok());
         assert!(matches!(report.errors.as_slice(), [CheckError::NoLevels]));
-        assert_eq!(report.level_count, Some(0));
+        assert_eq!(report.level_count, 0);
     }
 
     #[test]
@@ -268,18 +273,33 @@ mod tests {
         let xml = "<?xml version=\"1.0\"?><SokobanLevels><Level><L>bad</L></Level></SokobanLevels>";
         let report = check_levels_from_str(xml);
         assert!(!report.is_ok());
-        assert!(
-            report
-                .errors
-                .iter()
-                .any(|e| matches!(e, CheckError::Xml(_)))
-        );
+        let xml_err = report
+            .errors
+            .iter()
+            .find(|e| matches!(e, CheckError::Xml(_)))
+            .expect("Должен быть CheckError::Xml");
+        assert!(xml_err.source().is_some());
         assert!(
             !report
                 .errors
                 .iter()
                 .any(|e| matches!(e, CheckError::NoLevels))
         );
+    }
+    #[test]
+    fn load_rejects_bad_level_with_plain_error() {
+        let err = load_levels_from_str("#####\n#@X.#\n#####").unwrap_err();
+        assert!(matches!(err, LoadError::Plain(_)));
+        assert!(err.source().is_some());
+    }
+
+    #[test]
+    fn load_rejects_bad_xml_with_xml_error() {
+        let xml = "<?xml version=\"1.0\"?><SokobanLevels><Level><L>bad</L></Level></SokobanLevels>";
+        let err = load_levels_from_str(xml).unwrap_err();
+        // примечание: битый XML с <Level> даёт LoadError::Xml
+        assert!(matches!(err, LoadError::Xml(_)));
+        assert!(err.source().is_some());
     }
 
     #[test]
@@ -329,9 +349,30 @@ mod tests {
     }
     #[test]
     fn check_bad_levels_reports_both_errors() {
+        use crate::game::state::{StateError, TileError};
+
         let text = include_str!("../tests/bad_levels.txt");
         let report = check_levels_from_str(text);
+        let err = &report.errors[0];
+        assert!(err.source().is_some());
         assert_eq!(report.errors.len(), 2);
-        assert_eq!(report.level_count, Some(2)); // 2 валидных
+        assert_eq!(
+            report.errors,
+            vec![
+                CheckError::Text(LevelError {
+                    level_index: 2,
+                    kind: StateError::Tile {
+                        error: TileError::InvalidChar('h'),
+                        row: 4,
+                        col: 5,
+                    }
+                }),
+                CheckError::Text(LevelError {
+                    level_index: 4,
+                    kind: StateError::BoxGoalMismatch { boxes: 2, goals: 3 },
+                }),
+            ]
+        );
+        assert_eq!(report.level_count, 2);
     }
 }

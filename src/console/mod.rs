@@ -51,7 +51,7 @@ pub fn check_levels_file(path: &str) -> Result<(), String> {
         Ok(report) if report.is_ok() => {
             println!(
                 "{path}: OK, уровней — {} ({})",
-                report.level_count.unwrap_or(0),
+                report.level_count,
                 report.title.as_deref().unwrap_or("без названия"),
             );
             Ok(())
@@ -167,7 +167,6 @@ fn play_level(name: &str, state: State) -> bool {
 
 pub fn run_game(path: &str) -> Result<(), ConsoleError> {
     let set = load_levels(path)?;
-    let _title = set.metadata.title().unwrap_or(path).to_string();
     for (i, level) in set.levels.into_iter().enumerate() {
         let name = level
             .title

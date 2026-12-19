@@ -77,8 +77,9 @@ impl LevelMetadata {
     }
 }
 
-///1-based порядковый номер в файле (не Id)
-#[derive(Debug)]
+/// 1-based порядковый номер в файле (не Id)
+/// kind: ошибка парсера уровня
+#[derive(Debug, PartialEq)]
 pub struct LevelError {
     pub level_index: usize,
     pub kind: StateError,
@@ -95,7 +96,9 @@ impl std::error::Error for LevelError {
         Some(&self.kind)
     }
 }
-
+/// Структура уровня
+/// state: состояние уровня
+/// title: Название уровня — Some, если в файле был Title: после карты или Id в Xml
 #[derive(Debug, Clone)]
 pub struct Level {
     pub state: State,
@@ -110,6 +113,9 @@ impl Level {
         self.title.as_deref()
     }
 }
+/// Набор уровней с метаданными
+/// metadata: метаданные уровня (заголовок, автор, описание)
+/// levels: вектор уровней
 #[derive(Debug)]
 pub struct LevelSet {
     pub metadata: LevelMetadata,

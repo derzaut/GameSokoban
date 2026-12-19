@@ -185,8 +185,8 @@ sokoban/
 
 Код и ревью делались при участии ИИ-ассистентов:
 
-- **Deepseek** ([chat.deepseek.com](https://chat.deepseek.com)) - для обзора кода, разбора ошибок и обсуждения архитектуры.
 - **Alice AI** ([alice.yandex.ru](https://alice.yandex.ru)) — ревью, тесты и моральная поддержка 🤖
+- **Deepseek** ([chat.deepseek.com](https://chat.deepseek.com)) - для обзора кода, разбора ошибок и обсуждения архитектуры.
 - **Qwen** (Alibaba Group) — дизайн уровней, прототип интерфейса на Iced (`prototype/Qwen_rust_iced.rs`),
   прототип на ggez, код-ревью ядра и парсеров.
 
