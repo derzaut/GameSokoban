@@ -22,7 +22,7 @@ const LEVEL: &[&str] = &[
 /* ---------- темы ---------- */
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind { Blueprint, Neon, Loft }
-св
+
 #[derive(Clone, Copy)]
 struct Pal {
     paper: Color, ink: Color, faint: Color, grid: Color, wall: Color, hatch: Color,

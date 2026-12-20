@@ -1,0 +1,215 @@
+// src/gui/scene.rs
+use crate::gui::theme::{Ax, Ay, TAU};
+use ggez::graphics::{Color, DrawMode, DrawParam, Mesh, MeshBuilder, Rect, Text, TextFragment};
+use ggez::mint::Point2;
+use ggez::{Context, GameResult};
+
+#[derive(Default)]
+pub struct Scene {
+    builder: MeshBuilder,
+    pub texts: Vec<(Text, DrawParam)>,
+    has_geom: bool,
+}
+
+impl Scene {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Линия как полигон-квад (безопасно для любой версии 0.10).
+    fn line_quad(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, lw: f32, c: Color) -> GameResult {
+        let dx = x2 - x1;
+        let dy = y2 - y1;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1e-6 {
+            return Ok(());
+        }
+        let nx = -dy / len * lw * 0.5;
+        let ny = dx / len * lw * 0.5;
+        let pts = [
+            Point2 {
+                x: x1 + nx,
+                y: y1 + ny,
+            },
+            Point2 {
+                x: x2 + nx,
+                y: y2 + ny,
+            },
+            Point2 {
+                x: x2 - nx,
+                y: y2 - ny,
+            },
+            Point2 {
+                x: x1 - nx,
+                y: y1 - ny,
+            },
+        ];
+        self.builder.polygon(DrawMode::fill(), &pts, c)?;
+        self.has_geom = true;
+        Ok(())
+    }
+
+    pub fn rfill(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color) -> GameResult {
+        self.builder
+            .rectangle(DrawMode::fill(), Rect::new(x, y, w, h), c)?;
+        self.has_geom = true;
+        Ok(())
+    }
+    pub fn rstroke(&mut self, x: f32, y: f32, w: f32, h: f32, lw: f32, c: Color) -> GameResult {
+        self.builder
+            .rectangle(DrawMode::stroke(lw), Rect::new(x, y, w, h), c)?;
+        self.has_geom = true;
+        Ok(())
+    }
+    pub fn rrfill(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color) -> GameResult {
+        self.builder
+            .rounded_rectangle(DrawMode::fill(), Rect::new(x, y, w, h), r, c)?;
+        self.has_geom = true;
+        Ok(())
+    }
+    pub fn rrstroke(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        lw: f32,
+        c: Color,
+    ) -> GameResult {
+        self.builder
+            .rounded_rectangle(DrawMode::stroke(lw), Rect::new(x, y, w, h), r, c)?;
+        self.has_geom = true;
+        Ok(())
+    }
+    pub fn cfill(&mut self, cx: f32, cy: f32, r: f32, c: Color) -> GameResult {
+        self.builder
+            .circle(DrawMode::fill(), Point2 { x: cx, y: cy }, r, 0.5, c)?;
+        self.has_geom = true;
+        Ok(())
+    }
+    pub fn cstroke(&mut self, cx: f32, cy: f32, r: f32, lw: f32, c: Color) -> GameResult {
+        self.builder
+            .circle(DrawMode::stroke(lw), Point2 { x: cx, y: cy }, r, 0.5, c)?;
+        self.has_geom = true;
+        Ok(())
+    }
+    pub fn line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, lw: f32, c: Color) -> GameResult {
+        self.line_quad(x1, y1, x2, y2, lw, c)
+    }
+    pub fn poly(&mut self, pts: &[(f32, f32)], c: Color) -> GameResult {
+        let p: Vec<Point2<f32>> = pts.iter().map(|&(x, y)| Point2 { x, y }).collect();
+        self.builder.polygon(DrawMode::fill(), &p, c)?;
+        self.has_geom = true;
+        Ok(())
+    }
+    pub fn dash_circle(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        r: f32,
+        lw: f32,
+        c: Color,
+        phase: f32,
+    ) -> GameResult {
+        let n = 14;
+        for i in 0..n {
+            let a0 = phase + (i as f32 / n as f32) * TAU;
+            let a1 = a0 + (TAU / n as f32) * 0.55;
+            self.line_quad(
+                cx + a0.cos() * r,
+                cy + a0.sin() * r,
+                cx + a1.cos() * r,
+                cy + a1.sin() * r,
+                lw,
+                c,
+            )?;
+        }
+        Ok(())
+    }
+    pub fn dash_rect(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        lw: f32,
+        c: Color,
+        d: f32,
+    ) -> GameResult {
+        let mut xx = x;
+        while xx < x + w {
+            let xe = (xx + d).min(x + w);
+            self.line_quad(xx, y, xe, y, lw, c)?;
+            self.line_quad(xx, y + h, xe, y + h, lw, c)?;
+            xx = xe + d;
+        }
+        let mut yy = y;
+        while yy < y + h {
+            let ye = (yy + d).min(y + h);
+            self.line_quad(x, yy, x, ye, lw, c)?;
+            self.line_quad(x + w, yy, x + w, ye, lw, c)?;
+            yy = ye + d;
+        }
+        Ok(())
+    }
+
+    pub fn txt(
+        &mut self,
+        ctx: &mut Context,
+        s: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        c: Color,
+        ax: Ax,
+        ay: Ay,
+    ) -> GameResult {
+        let t = Text::new(TextFragment::new(s.to_string()).color(c).scale(size));
+        // measure нужен только для не-L/T выравнивания
+        let (dx, dy) = match (ax, ay) {
+            (Ax::L, Ay::T) => (0.0, 0.0),
+            _ => {
+                let b = t.measure(ctx)?;
+                let dx = match ax {
+                    Ax::L => 0.0,
+                    Ax::C => -b.x * 0.5,
+                    Ax::R => -b.x,
+                };
+                let dy = match ay {
+                    Ay::T => 0.0,
+                    Ay::C => -b.y * 0.5,
+                };
+                (dx, dy)
+            }
+        };
+        self.texts
+            .push((t, DrawParam::default().dest([x + dx, y + dy])));
+        Ok(())
+    }
+
+    pub fn txt_lt(&mut self, s: &str, x: f32, y: f32, size: f32, c: Color) {
+        let t = Text::new(TextFragment::new(s.to_string()).color(c).scale(size));
+        self.texts.push((t, DrawParam::default().dest([x, y])));
+    }
+
+    /// Собирает Mesh из накопленной геометрии, не потребляя Scene.
+    pub fn build_mesh(&self, ctx: &mut Context) -> Option<Mesh> {
+        if !self.has_geom {
+            return None;
+        }
+        let data = self.builder.build();
+        Some(Mesh::from_data(ctx, data))
+    }
+
+    /// Рисует всё: одну Mesh + тексты. Используется для HUD.
+    pub fn finish(self, ctx: &mut Context, canvas: &mut ggez::graphics::Canvas) -> GameResult {
+        if let Some(mesh) = self.build_mesh(ctx) {
+            canvas.draw(&mesh, DrawParam::default());
+        }
+        for (t, dp) in &self.texts {
+            canvas.draw(t, dp.clone());
+        }
+        Ok(())
+    }
+}
