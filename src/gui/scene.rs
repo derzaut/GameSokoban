@@ -1,8 +1,20 @@
 // src/gui/scene.rs
-use crate::gui::theme::{Ax, Ay, TAU};
 use ggez::graphics::{Color, DrawMode, DrawParam, Mesh, MeshBuilder, Rect, Text, TextFragment};
 use ggez::mint::Point2;
 use ggez::{Context, GameResult};
+
+#[derive(Clone, Copy)]
+enum Ax {
+    L,
+    C,
+    R,
+}
+#[derive(Clone, Copy)]
+enum Ay {
+    T,
+    C,
+}
+const TAU: f32 = std::f32::consts::TAU;
 
 #[derive(Default)]
 pub struct Scene {
@@ -194,22 +206,28 @@ impl Scene {
     }
 
     /// Собирает Mesh из накопленной геометрии, не потребляя Scene.
-    pub fn build_mesh(&self, ctx: &mut Context) -> Option<Mesh> {
-        if !self.has_geom {
-            return None;
-        }
+    pub fn build_mesh(&self, ctx: &mut Context) -> Mesh {
         let data = self.builder.build();
-        Some(Mesh::from_data(ctx, data))
+        Mesh::from_data(ctx, data)
     }
 
-    /// Рисует всё: одну Mesh + тексты. Используется для HUD.
-    pub fn finish(self, ctx: &mut Context, canvas: &mut ggez::graphics::Canvas) -> GameResult {
-        if let Some(mesh) = self.build_mesh(ctx) {
-            canvas.draw(&mesh, DrawParam::default());
+    pub fn finish_at(
+        self,
+        ctx: &mut Context,
+        canvas: &mut ggez::graphics::Canvas,
+        offset: [f32; 2],
+    ) -> GameResult {
+        if self.has_geom {
+            let mesh = self.build_mesh(ctx);
+            canvas.draw(&mesh, DrawParam::default().dest(offset));
         }
         for (t, dp) in &self.texts {
             canvas.draw(t, dp.clone());
         }
         Ok(())
+    }
+
+    pub fn finish(self, ctx: &mut Context, canvas: &mut ggez::graphics::Canvas) -> GameResult {
+        self.finish_at(ctx, canvas, [0.0, 0.0])
     }
 }
