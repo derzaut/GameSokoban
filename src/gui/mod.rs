@@ -8,12 +8,12 @@ mod theme;
 
 use ggez::conf::{NumSamples, WindowMode, WindowSetup};
 use ggez::event::{self, EventHandler};
-use ggez::graphics::{Canvas, DrawParam, Mesh, Rect};
+use ggez::graphics::{Canvas, Rect};
 use ggez::input::keyboard::KeyInput;
 use ggez::{Context, ContextBuilder, GameResult};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
-use board::draw_dynamic_into;
+use board::{LevelInfo, StaticLayer, build_static_layer, draw_dynamic_into};
 use errors::GuiError;
 use fx::{Fx, Vis};
 use layout::Layout;
@@ -24,7 +24,7 @@ use sokoban::game::{
     play::GameSokoban,
     state::{Direction, StepOutcome, Tile},
 };
-use theme::{Kind, Pal, pal};
+use theme::{Kind, Theme};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
@@ -38,15 +38,33 @@ enum Action {
     Labels,
 }
 
+//struct HudLayer {
+//    mesh: Option<Mesh>,
+//    texts: Vec<(Text, [f32; 2])>,
+//    buttons: Vec<(Rect, Action)>,
+//}
+
 type StaticKey = (Kind, f32, f32, f32, bool, bool, usize); // (theme, w, h, zoom, grid, labels, current)
-//type HudKey = (Kind, f32, f32, usize, usize, usize, bool, bool, bool, bool, f32);
+type HudKey = (
+    Kind,
+    f32,
+    f32,
+    usize,
+    usize,
+    usize,
+    bool,
+    bool,
+    bool,
+    bool,
+    f32,
+);
 
 struct GuiApp {
     levels: Vec<Level>,
     game: GameSokoban,
     current: usize,
 
-    theme: Kind,
+    theme: Theme,
     zoom: f32,
     grid: bool,
     labels: bool,
@@ -56,9 +74,10 @@ struct GuiApp {
     layout: Layout,
     time: f32,
     kick: f32,
+    goal_flash: f32,
 
     // кэш
-    static_mesh: Option<Mesh>,
+    static_layer: Option<StaticLayer>,
     static_dirty: Option<StaticKey>,
     was_solved: bool,
 }
@@ -72,7 +91,7 @@ impl GuiApp {
             levels,
             game: GameSokoban::new(first_state),
             current: 0,
-            theme: Kind::Blueprint,
+            theme: Theme::of(Kind::Blueprint),
             zoom: 1.0,
             grid: true,
             labels: true,
@@ -81,7 +100,8 @@ impl GuiApp {
             layout: Layout::default(),
             time: 0.0,
             kick: 0.0,
-            static_mesh: None,
+            goal_flash: 0.0,
+            static_layer: None,
             static_dirty: None,
             was_solved: false,
         }
@@ -97,6 +117,7 @@ impl GuiApp {
             self.current = index;
             self.time = 0.0;
             self.kick = 0.6;
+            self.goal_flash = 0.0;
             self.vis = Vis::snap(self.game.state());
             self.fx.clear();
             self.static_dirty = None;
@@ -105,31 +126,47 @@ impl GuiApp {
 
     fn step_dir(&mut self, dir: Direction) {
         let outcome = self.game.step(dir);
-        self.after_move(outcome);
+        // Точное знание: после толчка игрок стоит на месте ящика,
+        // а ящик — на клетку дальше по направлению.
+        let pushed_to = match outcome {
+            StepOutcome::Moved { pushed: true } => {
+                let (pr, pc) = self.game.state().player(); // (row, col)
+                let (dr, dc) = dir.delta(); // (drow, dcol)
+                Some((pc as isize + dc, pr as isize + dr)) // (col, row) — как в burst
+            }
+            _ => None,
+        };
+        self.after_move(outcome, pushed_to);
     }
 
-    fn after_move(&mut self, outcome: StepOutcome) {
+    fn after_move(&mut self, outcome: StepOutcome, pushed_to: Option<(isize, isize)>) {
         match outcome {
             StepOutcome::Blocked => {
                 self.kick = 1.0;
             }
             StepOutcome::Moved { pushed } => {
                 let state = self.game.state();
-                let moved = self.vis.retarget(state);
+                self.vis.retarget(state);
+
                 if pushed {
-                    if let Some((col, row)) = moved {
-                        let (r, c) = (row as usize, col as usize);
-                        let on_goal = r < state.height()
-                            && c < state.width()
-                            && matches!(state.row(r)[c], Tile::BoxOnGoal);
-                        if on_goal {
-                            self.fx.burst(col, row, pal(self.theme).crate_on_goal);
+                    if let Some((col, row)) = pushed_to {
+                        let in_bounds = col >= 0
+                            && row >= 0
+                            && (row as usize) < state.height()
+                            && (col as usize) < state.width();
+                        if in_bounds
+                            && matches!(state.row(row as usize)[col as usize], Tile::BoxOnGoal)
+                        {
+                            self.fx
+                                .burst(col as f32, row as f32, self.theme.pal().crate_on_goal);
+                            self.goal_flash = 1.0;
                         }
                     }
                 }
+
                 let solved = self.game.is_solved();
                 if solved && !self.was_solved {
-                    let p = pal(self.theme);
+                    let p = self.theme.pal();
                     self.fx.confetti(
                         self.layout.cols as f32,
                         &[p.accent, p.crate_, p.good, p.ink],
@@ -161,7 +198,7 @@ impl GuiApp {
                 }
             }
             Action::Theme(kind) => {
-                self.theme = kind;
+                self.theme = Theme::of(kind);
             }
             Action::ZoomIn => {
                 self.zoom = (self.zoom + 0.1).min(2.0);
@@ -180,7 +217,8 @@ impl GuiApp {
         }
     }
 
-    fn draw_hud(&self, sc: &mut Scene, area: Rect, p: Pal) -> GameResult {
+    fn draw_hud(&self, sc: &mut Scene, area: Rect) -> GameResult {
+        let p = self.theme.pal();
         let (x, y, w, h) = (area.x, area.y, area.w, area.h);
         let text_size = 16.0;
         // 1. Фон панели — визуально отделяет HUD от поля
@@ -234,9 +272,13 @@ impl EventHandler for GuiApp {
     fn update(&mut self, ctx: &mut Context) -> GameResult {
         let dt = ctx.time.delta().as_secs_f32().min(0.05);
         self.time += dt;
-        self.kick *= (-dt * 5.0).exp();
+        self.kick *= (-dt * 6.0).exp();
+        self.goal_flash *= (-dt * 3.5).exp();
         if self.kick < 0.01 {
             self.kick = 0.0;
+        }
+        if self.goal_flash < 0.01 {
+            self.goal_flash = 0.0;
         }
         self.vis.advance(dt);
         let rows = self.game.state().height() as f32;
@@ -247,7 +289,7 @@ impl EventHandler for GuiApp {
     fn draw(&mut self, ctx: &mut Context) -> GameResult {
         let (w, h) = ctx.gfx.drawable_size();
         // Создаём Canvas на весь экран и заливаем фоном
-        let p = pal(self.theme);
+        let p = self.theme.pal();
 
         let hud_w = 320.0_f32.min(w * 0.35);
         let area_hud = Rect::new(w - hud_w, 0.0, hud_w, h);
@@ -257,7 +299,7 @@ impl EventHandler for GuiApp {
 
         // --- инвалидация кэша ---
         let dirty_key = (
-            self.theme,
+            self.theme.kind(),
             w,
             h,
             self.zoom,
@@ -266,41 +308,56 @@ impl EventHandler for GuiApp {
             self.current,
         );
         if self.static_dirty != Some(dirty_key) {
-            self.layout
-                .recalculate(area_board, state.width(), state.height(), self.zoom, true);
-            self.static_mesh = Some(board::build_static_mesh(
+            self.layout.recalculate(
+                area_board,
+                state.width(),
+                state.height(),
+                self.zoom,
+                self.labels,
+            );
+            self.static_layer = Some(build_static_layer(
                 ctx,
                 &self.game,
                 self.layout,
-                p,
                 self.theme,
+                LevelInfo {
+                    no: self.current + 1,
+                    total: self.levels.len(),
+                },
             )?);
             self.static_dirty = Some(dirty_key);
         }
 
-        // --- рисуем кэш + kick-смещение через DrawParam ---
         let mut canvas = Canvas::from_frame(ctx, p.paper);
         let shx = self.kick * 3.0 * (self.time * 61.0).sin();
         let shy = self.kick * 3.0 * (self.time * 47.0).cos();
-        if let Some(mesh) = &self.static_mesh {
-            canvas.draw(mesh, DrawParam::default().dest([shx, shy]));
+        let off = [shx, shy];
+
+        // 1. статика — трясётся (сетка, стены, буквы/номера/штамп)
+        if let Some(layer) = &self.static_layer {
+            layer.draw(&mut canvas, off);
         }
 
-        // --- HUD: один Scene (1 Mesh + текст) ---
-        let mut sc = Scene::new();
-        self.fx.draw_motes(&mut sc, area_board, p, self.time)?;
+        // 2. динамика — трясётся (motes, цели, игрок, ящики, частицы)
+        let mut dyn_sc = Scene::new();
+        self.fx
+            .draw_motes(&mut dyn_sc, area_board, self.theme.pal(), self.time)?;
         draw_dynamic_into(
-            &mut sc,
+            &mut dyn_sc,
             &self.game,
             &self.vis,
             self.layout,
-            p,
             self.theme,
             self.time,
+            self.goal_flash,
         )?;
-        self.fx.draw_parts(&mut sc, &self.layout)?;
-        self.draw_hud(&mut sc, area_hud, p)?;
-        sc.finish(ctx, &mut canvas)?;
+        self.fx.draw_parts(&mut dyn_sc, &self.layout)?;
+        dyn_sc.finish_at(ctx, &mut canvas, off)?;
+
+        // 3. HUD — НЕ трясётся (панель справа, отдельная от поля)
+        let mut hud_sc = Scene::new();
+        self.draw_hud(&mut hud_sc, area_hud)?;
+        hud_sc.finish(ctx, &mut canvas)?;
 
         canvas.finish(ctx)
     }
@@ -325,7 +382,7 @@ impl EventHandler for GuiApp {
                     self.apply(Action::Next);
                 }
             }
-            PhysicalKey::Code(KeyCode::KeyT) => self.apply(Action::Theme(self.theme.next())),
+            PhysicalKey::Code(KeyCode::KeyT) => self.apply(Action::Theme(self.theme.kind().next())),
             PhysicalKey::Code(KeyCode::KeyG) => self.apply(Action::Grid),
             PhysicalKey::Code(KeyCode::KeyL) => self.apply(Action::Labels),
             PhysicalKey::Code(KeyCode::Equal | KeyCode::NumpadAdd) => self.apply(Action::ZoomIn),

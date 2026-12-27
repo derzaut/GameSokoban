@@ -58,24 +58,22 @@ impl Vis {
     }
 
     /// Перенацеливает визуальные сущности на текущую логику.
-    /// Сопоставление по ближайшей ПРЕЖНЕЙ цели — незатронутые ящики
-    /// получают дистанцию 0, поэтому перескоков не бывает.
-    pub fn retarget(&mut self, state: &State) -> Option<(f32, f32)> {
+    /// Возвращаемое значение не нужно: «какой ящик сдвинулся» знает вызывающий
+    /// (из направления хода), а перестройка — защитный fallback, не сигнал.
+    pub fn retarget(&mut self, state: &State) {
         let new = logical_crates(state);
         let old: Vec<(f32, f32)> = self.crates.iter().map(|e| (e.tx, e.ty)).collect();
 
         if old.len() != new.len() {
             *self = Vis::snap(state);
-            let (pr, pc) = state.player();
-            return Some((pc as f32, pr as f32)); // сигнал «перестройка»
+            return;
         }
 
         let removed: Vec<(f32, f32)> = old.iter().copied().filter(|p| !new.contains(p)).collect();
         let added: Vec<(f32, f32)> = new.iter().copied().filter(|p| !old.contains(p)).collect();
 
-        let moved = match (removed.as_slice(), added.as_slice()) {
+        match (removed.as_slice(), added.as_slice()) {
             ([from], [to]) => {
-                // Точное знание: ящик с целью from теперь имеет цель to
                 for e in &mut self.crates {
                     if (e.tx, e.ty) == *from {
                         e.tx = to.0;
@@ -83,20 +81,16 @@ impl Vis {
                         break;
                     }
                 }
-                Some(*to)
             }
-            ([], []) => None, // ящики не двигались
+            ([], []) => {}
             _ => {
-                // Неожиданное расхождение — снапимся, чтобы не плясать
                 *self = Vis::snap(state);
-                None
             }
-        };
+        }
 
         let (pr, pc) = state.player();
         self.player.tx = pc as f32;
         self.player.ty = pr as f32;
-        moved
     }
 
     pub fn advance(&mut self, dt: f32) {

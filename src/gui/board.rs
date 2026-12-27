@@ -1,94 +1,110 @@
 // src/gui/board.rs
-use ggez::graphics::Mesh;
+use ggez::graphics::{DrawParam, Mesh, Text};
 use ggez::{Context, GameResult};
 
-use super::fx::Vis;
+use super::fx::{Vis, halo};
 use super::layout::Layout;
-use super::scene::Scene;
-use super::theme::{Kind, Pal, alpha, rgb, rgba};
+use super::scene::{Ax, Ay, Scene, offset_dp, offset_param};
+use super::theme::{Kind, Pal, Theme, alpha, rgb};
 use sokoban::game::{play::GameSokoban, state::Tile};
 
-pub fn build_static_mesh(
+pub struct LevelInfo {
+    pub no: usize,
+    pub total: usize,
+}
+
+pub struct StaticLayer {
+    pub mesh: Mesh,
+    pub texts: Vec<(Text, DrawParam)>,
+}
+
+impl StaticLayer {
+    pub fn draw(&self, canvas: &mut ggez::graphics::Canvas, off: [f32; 2]) {
+        canvas.draw(&self.mesh, offset_param(off));
+        for (t, dp) in &self.texts {
+            canvas.draw(t, offset_dp(dp, off));
+        }
+    }
+}
+
+pub fn build_static_layer(
     ctx: &mut Context,
     game: &GameSokoban,
     layout: Layout,
-    p: Pal,
-    kind: Kind,
-) -> GameResult<Mesh> {
+    theme: Theme,
+    level: LevelInfo,
+) -> GameResult<StaticLayer> {
     let mut sc = Scene::new();
-    draw_static_into(&mut sc, game, layout, p, kind)?;
-    Ok(sc.build_mesh(ctx))
+    draw_static_into(&mut sc, game, layout, theme)?;
+    if theme.kind() == Kind::Blueprint {
+        annotations(ctx, &mut sc, theme.pal(), layout, level)?;
+    }
+    // build_mesh берёт &self, поэтому сначала меш, потом забираем texts
+    let mesh = sc.build_mesh(ctx);
+    let texts = sc.texts;
+    Ok(StaticLayer { mesh, texts })
 }
 
 pub fn draw_static_into(
     sc: &mut Scene,
     game: &GameSokoban,
     layout: Layout,
-    p: Pal,
-    kind: Kind,
-    grid: bool,
+    theme: Theme,
 ) -> GameResult {
-    let (bx, by, bw, bh) = (layout.area.x, layout.area.y, layout.area.w, layout.area.h);
+    let p = theme.pal();
+    let (ax, ay, aw, ah) = (layout.area.x, layout.area.y, layout.area.w, layout.area.h);
     let state = game.state();
-    let cols = state.width() as f32;
-    let rows = state.height() as f32;
     let (ox, oy, tile) = (layout.ox, layout.oy, layout.tile);
+    let (bw, bh) = (tile * layout.cols as f32, tile * layout.rows as f32);
     let sw = 1.0;
 
-    match kind {
+    match theme.kind() {
         Kind::Blueprint => {
-            sc.rfill(bx, by, bw, bh, p.surface)?;
-            for i in 0..=cols as usize {
+            sc.rfill(ax, ay, aw, ah, p.surface)?;
+            for i in 0..=layout.cols {
                 let x = ox + i as f32 * tile;
-                sc.line(x, oy, x, oy + tile * rows, 1.0, p.grid)?;
+                sc.line(x, oy, x, oy + bh, 1.0, p.grid)?;
             }
-            for i in 0..=rows as usize {
+            for i in 0..=layout.rows {
                 let y = oy + i as f32 * tile;
-                sc.line(ox, y, ox + tile * cols, y, 1.0, p.grid)?;
+                sc.line(ox, y, ox + bw, y, 1.0, p.grid)?;
             }
 
-            sc.rstroke(ox, oy, tile * cols, tile * rows, 2.0 * sw, p.ink)?;
-            sc.rstroke(
-                ox - 5.0,
-                oy - 5.0,
-                tile * cols + 10.0,
-                tile * rows + 10.0,
-                1.0,
-                p.border,
-            )?;
+            sc.rstroke(ox, oy, bw, bh, 2.0 * sw, p.ink)?;
+            sc.rstroke(ox - 5.0, oy - 5.0, bw + 10.0, bh + 10.0, 1.0, p.border)?;
         }
         Kind::Neon => {
-            sc.rrfill(bx, by, bw, bh, 12.0, p.surface)?;
-            sc.rrstroke(bx, by, bw, bh, 12.0, 1.5, p.border)?;
+            sc.rrfill(ax, ay, aw, ah, 12.0, p.surface)?;
+            sc.rrstroke(ax, ay, aw, ah, 12.0, 1.5, p.border)?;
 
-            for i in 0..=cols as usize {
+            for i in 0..=layout.cols {
                 let x = ox + i as f32 * tile;
-                sc.line(x, oy, x, oy + tile * rows, 1.0, p.faint)?;
+                sc.line(x, oy, x, oy + bh, 1.0, p.faint)?;
             }
-            for i in 0..=rows as usize {
+            for i in 0..=layout.rows {
                 let y = oy + i as f32 * tile;
-                sc.line(ox, y, ox + tile * cols, y, 1.0, p.faint)?;
+                sc.line(ox, y, ox + bw, y, 1.0, p.faint)?;
             }
         }
         Kind::Loft => {
-            sc.rrfill(bx, by, bw, bh, 14.0, p.surface)?;
-            for y in 0..rows as usize {
+            sc.rrfill(ax, ay, aw, ah, 14.0, p.surface)?;
+            for y in 0..layout.rows {
                 let c = if y % 2 == 0 {
                     p.paper
                 } else {
                     rgb(p.paper.r * 0.96, p.paper.g * 0.95, p.paper.b * 0.93)
                 };
-                sc.rfill(ox, oy + y as f32 * tile, tile * cols, tile, c)?;
+                sc.rfill(ox, oy + y as f32 * tile, bw, tile, c)?;
                 sc.line(
                     ox,
                     oy + y as f32 * tile,
-                    ox + tile * cols,
+                    ox + bw,
                     oy + y as f32 * tile,
                     1.0,
                     p.grid,
                 )?;
             }
-            sc.rrstroke(bx, by, bw, bh, 14.0, 1.5, p.border)?;
+            sc.rrstroke(ax, ay, aw, ah, 14.0, 1.5, p.border)?;
         }
     }
 
@@ -97,14 +113,15 @@ pub fn draw_static_into(
         let px = ox + x as f32 * tile;
         let py = oy + y as f32 * tile;
         if cell == Tile::Wall {
-            wall(sc, kind, p, px, py, tile, sw)?;
+            wall(sc, theme, px, py, tile, sw)?;
         }
     }
     Ok(())
 }
 
-fn wall(sc: &mut Scene, k: Kind, p: Pal, px: f32, py: f32, t: f32, sw: f32) -> GameResult {
-    match k {
+fn wall(sc: &mut Scene, theme: Theme, px: f32, py: f32, t: f32, sw: f32) -> GameResult {
+    let p = theme.pal();
+    match theme.kind() {
         Kind::Blueprint => {
             sc.rstroke(px + 2.0, py + 2.0, t - 4.0, t - 4.0, 2.0 * sw, p.wall)?;
             sc.rstroke(px + 6.0, py + 6.0, t - 12.0, t - 12.0, 1.0, p.hatch)?;
@@ -144,8 +161,7 @@ fn annotations(
     sc: &mut Scene,
     p: Pal,
     lay: Layout,
-    level_no: usize,
-    level_total: usize,
+    level: LevelInfo,
 ) -> GameResult {
     let t = lay.tile;
     let fs = (t * 0.24).clamp(8.0, 12.0);
@@ -177,21 +193,20 @@ fn annotations(
     if t > 22.0 {
         let bw = t * lay.cols as f32;
         let bh = t * lay.rows as f32;
-        let tw = (t * 3.2).min(bw * 0.55);
+        let tw = (t * 3.0).min(bw * 0.55);
         let th = t * 0.8;
-        let tx = lay.ox + bw - tw - 6.0;
+        let tx = lay.ox + bw - tw;
         let ty = lay.oy + bh - th - 6.0;
-        sc.rstroke(tx, ty, tw, th, 1.2, p.ink)?;
         sc.line(tx, ty + th / 2.0, tx + tw, ty + th / 2.0, 1.0, p.ink)?;
         sc.txt_lt(
-            &format!("СКЛАД-{:02}", level_no),
+            &format!("СКЛАД-{:02}", level.no),
             tx + 7.0,
             ty + th * 0.14,
             fs * 0.9,
             p.ink,
         );
         sc.txt_lt(
-            &format!("М 1:50 · ЛИСТ {}/{}", level_no, level_total),
+            &format!("М 1:50 · ЛИСТ {}/{}", level.no, level.total),
             tx + 7.0,
             ty + th * 0.60,
             fs * 0.78,
@@ -206,12 +221,13 @@ pub fn draw_dynamic_into(
     game: &GameSokoban,
     vis: &Vis,
     layout: Layout,
-    p: Pal,
-    kind: Kind,
+    theme: Theme,
     time: f32,
+    goal_flash: f32,
 ) -> GameResult {
     let state = game.state();
     let tile = layout.tile;
+    let p = theme.pal();
 
     // цели pulsируют по настоящему времени
     let w = state.width().max(1);
@@ -220,7 +236,7 @@ pub fn draw_dynamic_into(
             continue;
         }
         let (px, py) = layout.cell((i % w) as f32, (i / w) as f32);
-        goal(sc, kind, p, px, py, layout.tile, time)?;
+        goal(sc, theme, px, py, layout.tile, time)?;
     }
 
     for e in &vis.crates {
@@ -229,19 +245,24 @@ pub fn draw_dynamic_into(
         let r = e.ty.round() as usize;
         let on_goal =
             r < state.height() && c < state.width() && matches!(state.row(r)[c], Tile::BoxOnGoal);
-        crate_(sc, kind, p, px, py, tile, on_goal, false, time)?;
+        crate_(sc, theme, px, py, tile, on_goal, false, time)?;
+        if on_goal && goal_flash > 0.0 {
+            let (cx, cy) = layout.cell_center(e.x, e.y);
+            halo(sc, cx, cy, tile * 0.42, p.crate_on_goal, goal_flash)?;
+        }
     }
 
     let (px, py) = layout.cell(vis.player.x, vis.player.y);
-    player(sc, kind, p, px, py, tile, false, time)?;
+    player(sc, theme, px, py, tile, false, time)?;
     Ok(())
 }
 
-fn goal(sc: &mut Scene, k: Kind, p: Pal, px: f32, py: f32, t: f32, time: f32) -> GameResult {
+fn goal(sc: &mut Scene, theme: Theme, px: f32, py: f32, t: f32, time: f32) -> GameResult {
+    let p = theme.pal();
     let cx = px + t / 2.0;
     let cy = py + t / 2.0;
     let pulse = 0.55 + 0.35 * (time * 2.6 + px * 0.01 + py * 0.01).sin();
-    match k {
+    match theme.kind() {
         Kind::Blueprint => {
             sc.dash_circle(cx, cy, t * 0.3, 1.6, alpha(p.goal, pulse), time * 0.8)?;
             sc.line(cx - t * 0.42, cy, cx - t * 0.3, cy, 1.4, p.goal)?;
@@ -281,8 +302,7 @@ fn goal(sc: &mut Scene, k: Kind, p: Pal, px: f32, py: f32, t: f32, time: f32) ->
 
 fn crate_(
     sc: &mut Scene,
-    k: Kind,
-    p: Pal,
+    theme: Theme,
     px: f32,
     py: f32,
     t: f32,
@@ -290,6 +310,7 @@ fn crate_(
     wire: bool,
     time: f32,
 ) -> GameResult {
+    let p = theme.pal();
     let i = t * 0.1;
     let (x, y, w, h) = (px + i, py + i, t - 2.0 * i, t - 2.0 * i);
     let body = if on_goal { p.crate_on_goal } else { p.crate_ };
@@ -298,7 +319,7 @@ fn crate_(
         sc.dash_rect(x, y, w, h, 2.0, body, 5.0)?;
         return Ok(());
     }
-    match k {
+    match theme.kind() {
         Kind::Blueprint => {
             if on_goal {
                 let g = 0.30 + 0.18 * (time * 3.0).sin();
@@ -364,18 +385,18 @@ fn crate_(
 
 fn player(
     sc: &mut Scene,
-    k: Kind,
-    p: Pal,
+    theme: Theme,
     px: f32,
     py: f32,
     t: f32,
     wire: bool,
     time: f32,
 ) -> GameResult {
+    let p = theme.pal();
     let cx = px + t / 2.0;
     let cy = py + t / 2.0 + (time * 2.2).sin() * t * 0.025;
     let r = t * 0.3;
-    match k {
+    match theme.kind() {
         Kind::Blueprint => {
             if wire {
                 sc.dash_circle(cx, cy, r, 2.0, p.player, 0.0)?;

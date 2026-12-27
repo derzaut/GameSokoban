@@ -14,14 +14,7 @@ pub struct Layout {
 impl Layout {
     pub const MAX_TILE: f32 = 88.0;
 
-    pub fn recalculate(
-        &mut self,
-        area: Rect,
-        cols: usize,
-        rows: usize,
-        zoom: f32,
-        labels: bool,
-    ) -> Self {
+    pub fn recalculate(&mut self, area: Rect, cols: usize, rows: usize, zoom: f32, labels: bool) {
         let cf = cols.max(1) as f32;
         let rf = rows.max(1) as f32;
         let pad = if labels { 34.0 } else { 20.0 };

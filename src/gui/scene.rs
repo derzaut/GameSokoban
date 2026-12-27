@@ -1,16 +1,18 @@
 // src/gui/scene.rs
-use ggez::graphics::{Color, DrawMode, DrawParam, Mesh, MeshBuilder, Rect, Text, TextFragment};
+use ggez::graphics::{
+    Color, DrawMode, DrawParam, Mesh, MeshBuilder, Rect, Text, TextFragment, Transform,
+};
 use ggez::mint::Point2;
 use ggez::{Context, GameResult};
 
 #[derive(Clone, Copy)]
-enum Ax {
+pub enum Ax {
     L,
     C,
     R,
 }
 #[derive(Clone, Copy)]
-enum Ay {
+pub enum Ay {
     T,
     C,
 }
@@ -219,10 +221,10 @@ impl Scene {
     ) -> GameResult {
         if self.has_geom {
             let mesh = self.build_mesh(ctx);
-            canvas.draw(&mesh, DrawParam::default().dest(offset));
+            canvas.draw(&mesh, offset_param(offset));
         }
         for (t, dp) in &self.texts {
-            canvas.draw(t, dp.clone());
+            canvas.draw(t, offset_dp(dp, offset));
         }
         Ok(())
     }
@@ -230,4 +232,27 @@ impl Scene {
     pub fn finish(self, ctx: &mut Context, canvas: &mut ggez::graphics::Canvas) -> GameResult {
         self.finish_at(ctx, canvas, [0.0, 0.0])
     }
+}
+
+/// DrawParam с нулевым dest, сдвинутым на off — для mesh из MeshBuilder.
+pub fn offset_param(off: [f32; 2]) -> DrawParam {
+    DrawParam::default().dest(off)
+}
+
+/// Копия DrawParam с dest, сдвинутым на off — для текстов.
+/// Сохраняет прочие поля (scale, rotation, color, ...).
+pub fn offset_dp(dp: &DrawParam, off: [f32; 2]) -> DrawParam {
+    let mut d = dp.clone();
+    match &mut d.transform {
+        Transform::Values { dest, .. } => {
+            dest.x += off[0];
+            dest.y += off[1];
+        }
+        Transform::Matrix(_) => {
+            // Матричный transform не поддерживает простое смещение dest.
+            // В нашем случае (txt/txt_lt) transform всегда Values,
+            // так что эта ветка не достигается.
+        }
+    }
+    d
 }
