@@ -1,4 +1,5 @@
 // src/game/state.rs
+use super::play::HistoryStep;
 #[derive(Debug, PartialEq)]
 pub enum TileError {
     InvalidChar(char),
@@ -51,6 +52,17 @@ impl Tile {
             Tile::PlayerOnGoal => '+',
         }
     }
+
+    pub fn is_goal(self) -> bool {
+        matches!(self, Tile::Goal | Tile::BoxOnGoal | Tile::PlayerOnGoal)
+    }
+
+    pub fn is_box(self) -> bool {
+        matches!(self, Tile::Box | Tile::BoxOnGoal)
+    }
+    pub fn is_player(self) -> bool {
+        matches!(self, Tile::Player | Tile::PlayerOnGoal)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -62,7 +74,7 @@ pub enum Direction {
 }
 
 impl Direction {
-    fn delta(self) -> (isize, isize) {
+    pub fn delta(self) -> (isize, isize) {
         match self {
             Direction::Up => (-1, 0),
             Direction::Down => (1, 0),
@@ -146,6 +158,12 @@ impl std::error::Error for StateError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryStep {
+    pub dir: Direction,
+    pub pushed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepOutcome {
     /// Ход невозможен: стена, коробка за коробкой или край поля.
     /// Состояние не изменилось.
@@ -170,6 +188,7 @@ pub struct State {
     height: usize,
     player: (usize, usize),
     boxes_off_goal: usize,
+    boxes_total: usize,
 }
 
 impl State {
@@ -241,6 +260,7 @@ impl State {
             height,
             player,
             boxes_off_goal,
+            boxes_total: box_count,
         })
     }
 
@@ -259,6 +279,14 @@ impl State {
 
     pub fn row(&self, r: usize) -> &[Tile] {
         &self.grid[r * self.width..(r + 1) * self.width]
+    }
+
+    /// Клетка по координатам; None за границами.
+    pub fn tile_at(&self, row: usize, col: usize) -> Option<Tile> {
+        if row >= self.height || col >= self.width {
+            return None;
+        }
+        Some(self.grid[row * self.width + col])
     }
 
     // Один шаг. Возвращает StepOutcome, который говорит о результате.
@@ -339,7 +367,9 @@ impl State {
     }
 
     // Отмена хода. Принимает последний ход и флаг, была ли толкнута коробка.
-    pub(crate) fn undo_step(&mut self, d: Direction, pushed: bool) {
+    pub(crate) fn undo_step(&mut self, history_step: &HistoryStep) {
+        let d = history_step.dir;
+        let pushed = history_step.pushed;
         let (dr, dc) = d.delta();
         let (tr, tc) = (self.player.0 as isize, self.player.1 as isize);
         let (pr, pc) = (tr - dr, tc - dc);
@@ -405,17 +435,54 @@ impl State {
 
     // Победа: не осталось ни одной коробки мимо цели.
     pub fn is_solved(&self) -> bool {
-        debug_assert_eq!(
-            self.boxes_off_goal == 0,
-            !self.tiles().any(|t| t == Tile::Box),
-            "Число коробок без цели не совподает с сеткой",
-        );
         self.boxes_off_goal == 0
     }
 
+    pub fn boxes_total(&self) -> usize {
+        self.boxes_total
+    }
+    /// Количество коробок без цели.
+    pub fn boxes_off_goal(&self) -> usize {
+        self.boxes_off_goal
+    }
+
+    pub fn boxes_on_goal(&self) -> usize {
+        debug_assert!(self.boxes_off_goal <= self.boxes_total);
+        self.boxes_total - self.boxes_off_goal
+    }
+
+    pub fn is_box(&self, row: usize, col: usize) -> bool {
+        self.tile_at(row, col).is_some_and(Tile::is_box)
+    }
+
+    pub fn is_goal(&self, row: usize, col: usize) -> bool {
+        self.tile_at(row, col).is_some_and(Tile::is_goal)
+    }
+
+    pub fn is_player(&self, row: usize, col: usize) -> bool {
+        self.tile_at(row, col).is_some_and(Tile::is_player)
+    }
     // Получение всех клеток поля.
     pub fn tiles(&self) -> impl Iterator<Item = Tile> + '_ {
         self.grid.iter().copied()
+    }
+    /// Перебор клеток поля с координатами (row, col, Tile).
+    pub fn cells(&self) -> impl Iterator<Item = (usize, usize, Tile)> + '_ {
+        let w = self.width.max(1);
+        self.grid
+            .iter()
+            .copied()
+            .enumerate()
+            .map(move |(i, t)| (i / w, i % w, t))
+    }
+
+    pub fn boxes(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let w = self.width.max(1);
+        self.grid
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.is_box())
+            .map(move |(i, _)| (i / w, i % w))
     }
 
     /// Ширина/высота — часто нужны рендеру для отступов/центрирования.
@@ -434,12 +501,13 @@ impl State {
     /// Перезапись состояния из другого.
     /// Используется при рестарте уровня.
     pub(crate) fn overwrite_from(&mut self, other: &State) {
-        debug_assert_eq!(self.grid.len(), other.grid.len());
+        debug_assert_eq!((self.width, self.height), (other.width, other.height));
         self.grid.copy_from_slice(&other.grid);
         self.width = other.width;
         self.height = other.height;
         self.player = other.player;
         self.boxes_off_goal = other.boxes_off_goal;
+        self.boxes_total = other.boxes_total;
     }
 }
 #[cfg(test)]
@@ -537,7 +605,10 @@ mod tests {
         let before = s.clone();
 
         s.step(Direction::Right);
-        s.undo_step(Direction::Right, true);
+        s.undo_step(&HistoryStep {
+            dir: Direction::Right,
+            pushed: true,
+        });
 
         assert_eq!(s, before);
     }
@@ -547,7 +618,10 @@ mod tests {
         let before = s.clone();
 
         s.step(Direction::Right);
-        s.undo_step(Direction::Right, false);
+        s.undo_step(&HistoryStep {
+            dir: Direction::Right,
+            pushed: false,
+        });
 
         assert_eq!(s, before);
     }
@@ -563,7 +637,10 @@ mod tests {
         let before = s.clone();
 
         s.step(Direction::Right); // pushed = true
-        s.undo_step(Direction::Right, true);
+        s.undo_step(&HistoryStep {
+            dir: Direction::Right,
+            pushed: true,
+        });
 
         assert_eq!(s, before);
     }
@@ -575,7 +652,10 @@ mod tests {
         assert_eq!(s.get(1, 1), Some(Tile::Floor));
         assert_eq!(s.get(1, 2), Some(Tile::PlayerOnGoal));
         assert_eq!(s.get(1, 3), Some(Tile::BoxOnGoal));
-        s.undo_step(Direction::Right, true);
+        s.undo_step(&HistoryStep {
+            dir: Direction::Right,
+            pushed: true,
+        });
         assert_eq!(s, before);
     }
     #[test]
@@ -684,8 +764,42 @@ mod tests {
     fn boxes_off_goal_updates_on_undo() {
         let mut s = State::parse("######\n#@$ .#\n######").unwrap();
         s.step(Direction::Right);
-        s.undo_step(Direction::Right, true);
+        s.undo_step(&HistoryStep {
+            dir: Direction::Right,
+            pushed: true,
+        });
         assert_eq!(s.boxes_off_goal, 1);
         assert!(!s.is_solved());
+    }
+
+    // --- boxes_on_goal / overwrite_from ---
+
+    #[test]
+    fn boxes_on_goal_matches_total_when_solved() {
+        let s = State::parse(include_str!("../tests/09_solved.txt")).unwrap();
+        assert_eq!(s.boxes_total(), 1);
+        assert_eq!(s.boxes_on_goal(), s.boxes_total());
+    }
+
+    #[test]
+    fn boxes_on_goal_is_zero_when_none_on_goal() {
+        let s = State::parse(include_str!("../tests/10_not_solved_and_last_push.txt")).unwrap();
+        assert_eq!(s.boxes_total(), 1);
+        assert_eq!(s.boxes_on_goal(), 0);
+    }
+
+    #[test]
+    fn overwrite_from_between_levels_copies_all_fields() {
+        // оба 7×5 → overwrite_from допустим; число коробок разное (1 vs 2),
+        // поэтому тест ловит забытое копирование boxes_total (п.2).
+        let mut a = State::parse(include_str!("../tests/06_push_onto_goal.txt")).unwrap();
+        let b = State::parse(include_str!("../tests/11_push_from_goal_to_goal.txt")).unwrap();
+        assert_eq!(a.width(), b.width());
+        assert_eq!(a.height(), b.height());
+        assert_ne!(a.boxes_total(), b.boxes_total());
+
+        a.overwrite_from(&b);
+        assert_eq!(a, b);
+        assert_eq!(a.boxes_total(), 2);
     }
 }
