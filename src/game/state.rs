@@ -1,5 +1,4 @@
 // src/game/state.rs
-use super::play::HistoryStep;
 #[derive(Debug, PartialEq)]
 pub enum TileError {
     InvalidChar(char),

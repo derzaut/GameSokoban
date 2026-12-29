@@ -22,7 +22,7 @@ use sokoban::game::{
     level::{Level, LevelSet},
     loads::load_levels,
     play::GameSokoban,
-    state::{Direction, StepOutcome, Tile},
+    state::{Direction, StepOutcome},
 };
 use theme::{Kind, Theme};
 
@@ -38,26 +38,7 @@ enum Action {
     Labels,
 }
 
-//struct HudLayer {
-//    mesh: Option<Mesh>,
-//    texts: Vec<(Text, [f32; 2])>,
-//    buttons: Vec<(Rect, Action)>,
-//}
-
 type StaticKey = (Kind, f32, f32, f32, bool, bool, usize); // (theme, w, h, zoom, grid, labels, current)
-type HudKey = (
-    Kind,
-    f32,
-    f32,
-    usize,
-    usize,
-    usize,
-    bool,
-    bool,
-    bool,
-    bool,
-    f32,
-);
 
 struct GuiApp {
     levels: Vec<Level>,
@@ -126,42 +107,29 @@ impl GuiApp {
 
     fn step_dir(&mut self, dir: Direction) {
         let outcome = self.game.step(dir);
-        // Точное знание: после толчка игрок стоит на месте ящика,
-        // а ящик — на клетку дальше по направлению.
-        let pushed_to = match outcome {
-            StepOutcome::Moved { pushed: true } => {
-                let (pr, pc) = self.game.state().player(); // (row, col)
-                let (dr, dc) = dir.delta(); // (drow, dcol)
-                Some((pc as isize + dc, pr as isize + dr)) // (col, row) — как в burst
-            }
-            _ => None,
-        };
-        self.after_move(outcome, pushed_to);
+        self.after_move(outcome);
     }
 
-    fn after_move(&mut self, outcome: StepOutcome, pushed_to: Option<(isize, isize)>) {
+    fn after_move(&mut self, outcome: StepOutcome) {
         match outcome {
             StepOutcome::Blocked => {
                 self.kick = 1.0;
             }
-            StepOutcome::Moved { pushed } => {
-                let state = self.game.state();
-                self.vis.retarget(state);
-
-                if pushed {
-                    if let Some((col, row)) = pushed_to {
-                        let in_bounds = col >= 0
-                            && row >= 0
-                            && (row as usize) < state.height()
-                            && (col as usize) < state.width();
-                        if in_bounds
-                            && matches!(state.row(row as usize)[col as usize], Tile::BoxOnGoal)
-                        {
-                            self.fx
-                                .burst(col as f32, row as f32, self.theme.pal().crate_on_goal);
-                            self.goal_flash = 1.0;
-                        }
-                    }
+            StepOutcome::Moved { .. } => {
+                if outcome == StepOutcome::Blocked {
+                    self.kick = 1.0;
+                    return;
+                }
+                let Some(rec) = self.game.last_move() else {
+                    return;
+                };
+                self.vis.apply(self.game.state(), rec);
+                if let Some(p) = rec.push
+                    && p.onto_goal
+                {
+                    self.fx
+                        .burst(p.to.1 as f32, p.to.0 as f32, self.theme.pal().crate_on_goal);
+                    self.goal_flash = 1.0;
                 }
 
                 let solved = self.game.is_solved();
@@ -182,7 +150,10 @@ impl GuiApp {
         match action {
             Action::Undo => {
                 if self.game.undo() {
-                    self.vis.retarget(self.game.state());
+                    let Some(rec) = self.game.last_move() else {
+                        return;
+                    };
+                    self.vis.apply(self.game.state(), rec);
                 };
             }
             Action::Reset => {
@@ -324,6 +295,7 @@ impl EventHandler for GuiApp {
                     no: self.current + 1,
                     total: self.levels.len(),
                 },
+                self.grid,
             )?);
             self.static_dirty = Some(dirty_key);
         }
@@ -382,7 +354,7 @@ impl EventHandler for GuiApp {
                     self.apply(Action::Next);
                 }
             }
-            PhysicalKey::Code(KeyCode::KeyT) => self.apply(Action::Theme(self.theme.kind().next())),
+            PhysicalKey::Code(KeyCode::KeyT) => self.theme = self.theme.next(),
             PhysicalKey::Code(KeyCode::KeyG) => self.apply(Action::Grid),
             PhysicalKey::Code(KeyCode::KeyL) => self.apply(Action::Labels),
             PhysicalKey::Code(KeyCode::Equal | KeyCode::NumpadAdd) => self.apply(Action::ZoomIn),

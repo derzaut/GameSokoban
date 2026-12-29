@@ -1,5 +1,5 @@
 // src/game/play.rs
-use crate::game::state::{Direction, State, StepOutcome, HistoryStep};
+use crate::game::state::{Direction, HistoryStep, State, StepOutcome};
 
 /// Толчок ящика игроком.
 /// `from` — где была коробка (в эту клетку встал игрок),

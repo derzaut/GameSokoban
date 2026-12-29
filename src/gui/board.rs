@@ -1,10 +1,10 @@
 // src/gui/board.rs
-use ggez::graphics::{DrawParam, Mesh, Text};
+use ggez::graphics::{DrawParam, Mesh, Rect, Text};
 use ggez::{Context, GameResult};
 
 use super::fx::{Vis, halo};
 use super::layout::Layout;
-use super::scene::{Ax, Ay, Scene, offset_dp, offset_param};
+use super::scene::{Align, Ax, Ay, Scene, TextStyle, offset_dp, offset_param};
 use super::theme::{Kind, Pal, Theme, alpha, rgb};
 use sokoban::game::{play::GameSokoban, state::Tile};
 
@@ -33,9 +33,10 @@ pub fn build_static_layer(
     layout: Layout,
     theme: Theme,
     level: LevelInfo,
+    grid: bool,
 ) -> GameResult<StaticLayer> {
     let mut sc = Scene::new();
-    draw_static_into(&mut sc, game, layout, theme)?;
+    draw_static_into(&mut sc, game, layout, theme, grid)?;
     if theme.kind() == Kind::Blueprint {
         annotations(ctx, &mut sc, theme.pal(), layout, level)?;
     }
@@ -50,24 +51,27 @@ pub fn draw_static_into(
     game: &GameSokoban,
     layout: Layout,
     theme: Theme,
+    grid: bool,
 ) -> GameResult {
     let p = theme.pal();
     let (ax, ay, aw, ah) = (layout.area.x, layout.area.y, layout.area.w, layout.area.h);
     let state = game.state();
     let (ox, oy, tile) = (layout.ox, layout.oy, layout.tile);
-    let (bw, bh) = (tile * layout.cols as f32, tile * layout.rows as f32);
+    let (bw, bh) = layout.area_grid_size();
     let sw = 1.0;
 
     match theme.kind() {
         Kind::Blueprint => {
             sc.rfill(ax, ay, aw, ah, p.surface)?;
-            for i in 0..=layout.cols {
-                let x = ox + i as f32 * tile;
-                sc.line(x, oy, x, oy + bh, 1.0, p.grid)?;
-            }
-            for i in 0..=layout.rows {
-                let y = oy + i as f32 * tile;
-                sc.line(ox, y, ox + bw, y, 1.0, p.grid)?;
+            if grid {
+                for i in 0..=layout.cols {
+                    let x = ox + i as f32 * tile;
+                    sc.line(x, oy, x, oy + bh, 1.0, p.grid)?;
+                }
+                for i in 0..=layout.rows {
+                    let y = oy + i as f32 * tile;
+                    sc.line(ox, y, ox + bw, y, 1.0, p.grid)?;
+                }
             }
 
             sc.rstroke(ox, oy, bw, bh, 2.0 * sw, p.ink)?;
@@ -75,15 +79,16 @@ pub fn draw_static_into(
         }
         Kind::Neon => {
             sc.rrfill(ax, ay, aw, ah, 12.0, p.surface)?;
-            sc.rrstroke(ax, ay, aw, ah, 12.0, 1.5, p.border)?;
-
-            for i in 0..=layout.cols {
-                let x = ox + i as f32 * tile;
-                sc.line(x, oy, x, oy + bh, 1.0, p.faint)?;
-            }
-            for i in 0..=layout.rows {
-                let y = oy + i as f32 * tile;
-                sc.line(ox, y, ox + bw, y, 1.0, p.faint)?;
+            sc.rrstroke(layout.area, 12.0, 1.5, p.border)?;
+            if grid {
+                for i in 0..=layout.cols {
+                    let x = ox + i as f32 * tile;
+                    sc.line(x, oy, x, oy + bh, 1.0, p.faint)?;
+                }
+                for i in 0..=layout.rows {
+                    let y = oy + i as f32 * tile;
+                    sc.line(ox, y, ox + bw, y, 1.0, p.faint)?;
+                }
             }
         }
         Kind::Loft => {
@@ -104,7 +109,7 @@ pub fn draw_static_into(
                     p.grid,
                 )?;
             }
-            sc.rrstroke(ax, ay, aw, ah, 14.0, 1.5, p.border)?;
+            sc.rrstroke(layout.area, 14.0, 1.5, p.border)?;
         }
     }
 
@@ -134,7 +139,12 @@ fn wall(sc: &mut Scene, theme: Theme, px: f32, py: f32, t: f32, sw: f32) -> Game
         }
         Kind::Loft => {
             sc.rrfill(px + 1.0, py + 1.0, t - 2.0, t - 2.0, 6.0, p.wall)?;
-            sc.rrstroke(px + 1.0, py + 1.0, t - 2.0, t - 2.0, 6.0, 1.5, p.hatch)?;
+            sc.rrstroke(
+                Rect::new(px + 1.0, py + 1.0, t - 2.0, t - 2.0),
+                6.0,
+                1.5,
+                p.hatch,
+            )?;
             sc.line(
                 px + 4.0,
                 py + 4.0,
@@ -172,10 +182,11 @@ fn annotations(
             &letters[x..x + 1],
             lay.ox + (x as f32 + 0.5) * t,
             lay.oy - 14.0,
-            fs,
-            p.muted,
-            Ax::C,
-            Ay::C,
+            TextStyle {
+                size: fs,
+                color: p.muted,
+                align: Align { x: Ax::C, y: Ay::C },
+            },
         )?;
     }
     for y in 0..lay.rows {
@@ -184,10 +195,11 @@ fn annotations(
             &(y + 1).to_string(),
             lay.ox - 14.0,
             lay.oy + (y as f32 + 0.5) * t,
-            fs,
-            p.muted,
-            Ax::C,
-            Ay::C,
+            TextStyle {
+                size: fs,
+                color: p.muted,
+                align: Align { x: Ax::C, y: Ay::C },
+            },
         )?;
     }
     if t > 22.0 {
@@ -245,7 +257,7 @@ pub fn draw_dynamic_into(
         let r = e.ty.round() as usize;
         let on_goal =
             r < state.height() && c < state.width() && matches!(state.row(r)[c], Tile::BoxOnGoal);
-        crate_(sc, theme, px, py, tile, on_goal, false, time)?;
+        crate_(sc, theme, px, py, tile, on_goal, time)?;
         if on_goal && goal_flash > 0.0 {
             let (cx, cy) = layout.cell_center(e.x, e.y);
             halo(sc, cx, cy, tile * 0.42, p.crate_on_goal, goal_flash)?;
@@ -253,7 +265,7 @@ pub fn draw_dynamic_into(
     }
 
     let (px, py) = layout.cell(vis.player.x, vis.player.y);
-    player(sc, theme, px, py, tile, false, time)?;
+    player(sc, theme, px, py, tile, time)?;
     Ok(())
 }
 
@@ -286,10 +298,7 @@ fn goal(sc: &mut Scene, theme: Theme, px: f32, py: f32, t: f32, time: f32) -> Ga
         }
         Kind::Loft => {
             sc.dash_rect(
-                px + t * 0.22,
-                py + t * 0.22,
-                t * 0.56,
-                t * 0.56,
+                Rect::new(px + t * 0.22, py + t * 0.22, t * 0.56, t * 0.56),
                 2.0,
                 alpha(p.goal, pulse),
                 5.0,
@@ -307,7 +316,6 @@ fn crate_(
     py: f32,
     t: f32,
     on_goal: bool,
-    wire: bool,
     time: f32,
 ) -> GameResult {
     let p = theme.pal();
@@ -315,10 +323,6 @@ fn crate_(
     let (x, y, w, h) = (px + i, py + i, t - 2.0 * i, t - 2.0 * i);
     let body = if on_goal { p.crate_on_goal } else { p.crate_ };
 
-    if wire {
-        sc.dash_rect(x, y, w, h, 2.0, body, 5.0)?;
-        return Ok(());
-    }
     match theme.kind() {
         Kind::Blueprint => {
             if on_goal {
@@ -342,7 +346,7 @@ fn crate_(
                 )?;
             }
             sc.rrfill(x, y, w, h, 6.0, body)?;
-            sc.rrstroke(x, y, w, h, 6.0, 2.0, p.crate_edge)?;
+            sc.rrstroke(Rect::new(x, y, w, h), 6.0, 2.0, p.crate_edge)?;
             sc.rfill(
                 x + 3.0,
                 py + t / 2.0 - t * 0.06,
@@ -353,7 +357,7 @@ fn crate_(
         }
         Kind::Loft => {
             sc.rrfill(x, y, w, h, 5.0, body)?;
-            sc.rrstroke(x, y, w, h, 5.0, 1.6, p.crate_edge)?;
+            sc.rrstroke(Rect::new(x, y, w, h), 5.0, 1.6, p.crate_edge)?;
             sc.line(
                 px + t * 0.36,
                 y,
@@ -383,25 +387,13 @@ fn crate_(
     Ok(())
 }
 
-fn player(
-    sc: &mut Scene,
-    theme: Theme,
-    px: f32,
-    py: f32,
-    t: f32,
-    wire: bool,
-    time: f32,
-) -> GameResult {
+fn player(sc: &mut Scene, theme: Theme, px: f32, py: f32, t: f32, time: f32) -> GameResult {
     let p = theme.pal();
     let cx = px + t / 2.0;
     let cy = py + t / 2.0 + (time * 2.2).sin() * t * 0.025;
     let r = t * 0.3;
     match theme.kind() {
         Kind::Blueprint => {
-            if wire {
-                sc.dash_circle(cx, cy, r, 2.0, p.player, 0.0)?;
-                return Ok(());
-            }
             sc.cfill(cx, cy, r, alpha(p.player, 0.12))?;
             sc.cstroke(cx, cy, r, 2.4, p.player)?;
             sc.poly(
@@ -416,20 +408,12 @@ fn player(
             sc.dash_circle(cx, cy, r * 1.3, 1.2, alpha(p.player, 0.5), time * 0.6)?;
         }
         Kind::Neon => {
-            if wire {
-                sc.dash_rect(cx - r, cy - r, r * 2.0, r * 2.0, 2.0, p.player, 5.0)?;
-                return Ok(());
-            }
             sc.rrfill(cx - r, cy - r, r * 2.0, r * 2.0, r * 0.4, p.player)?;
             sc.rrfill(cx - r * 0.5, cy - r * 0.7, r, r * 0.5, 3.0, p.goal)?;
             let blink = 0.55 + 0.45 * (time * 4.0).sin();
             sc.cfill(cx, cy - r - 4.0, 2.4, alpha(rgb(1.0, 0.18, 0.58), blink))?;
         }
         Kind::Loft => {
-            if wire {
-                sc.dash_circle(cx, cy, r, 2.0, p.player, 0.0)?;
-                return Ok(());
-            }
             sc.cfill(cx, cy, r, p.player)?;
             sc.cfill(cx, cy - r * 0.5, r * 0.55, rgb(0.56, 0.25, 0.14))?;
             sc.cfill(cx, cy - r * 0.2, r * 0.18, rgb(0.96, 0.92, 0.82))?;

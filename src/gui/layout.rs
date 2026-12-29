@@ -42,13 +42,8 @@ impl Layout {
         )
     }
 
-    // прямоугольник всей сетки
-    pub fn area_grid(&self) -> Rect {
-        Rect::new(
-            self.ox,
-            self.oy,
-            self.tile * self.cols as f32,
-            self.tile * self.rows as f32,
-        )
+    // размер сетки в пикселях
+    pub fn area_grid_size(&self) -> (f32, f32) {
+        (self.tile * self.cols as f32, self.tile * self.rows as f32)
     }
 }

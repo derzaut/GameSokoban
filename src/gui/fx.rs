@@ -1,10 +1,10 @@
 // src/gui/fx.rs — динамический слой: слайдинг сущностей, частицы, пыль.
 use super::layout::Layout;
-use crate::gui::scene::Scene;
+use crate::gui::scene::{Scene, TAU};
 use crate::gui::theme::{Pal, alpha};
 use ggez::GameResult;
 use ggez::graphics::Color;
-use sokoban::game::state::{State, Tile};
+use sokoban::game::{play::MoveRecord, state::State};
 
 /// Экспоненциальное сглаживание, независимое от частоты кадров.
 pub fn damp(cur: f32, target: f32, dt: f32, rate: f32) -> f32 {
@@ -12,7 +12,7 @@ pub fn damp(cur: f32, target: f32, dt: f32, rate: f32) -> f32 {
 }
 
 fn hash(n: f32) -> f32 {
-    let s = (n * 127.1).sin() * 43758.5453;
+    let s = (n * 127.1).sin() * 43_758.547;
     s - s.floor()
 }
 
@@ -32,9 +32,6 @@ impl Entity {
         self.x = damp(self.x, self.tx, dt, 18.0);
         self.y = damp(self.y, self.ty, dt, 18.0);
     }
-    fn settled(&self) -> bool {
-        (self.x - self.tx).abs() < 0.002 && (self.y - self.ty).abs() < 0.002
-    }
 }
 
 /// Визуальные позиции игрока и ящиков. Логика остаётся в State,
@@ -47,50 +44,28 @@ pub struct Vis {
 impl Vis {
     pub fn snap(state: &State) -> Self {
         let (pr, pc) = state.player();
-        let crates = logical_crates(state)
-            .into_iter()
-            .map(|(x, y)| Entity::at(x, y))
-            .collect();
         Self {
             player: Entity::at(pc as f32, pr as f32),
-            crates,
+            crates: state
+                .boxes()
+                .map(|p| Entity::at(p.1 as f32, p.0 as f32))
+                .collect(),
         }
     }
 
-    /// Перенацеливает визуальные сущности на текущую логику.
-    /// Возвращаемое значение не нужно: «какой ящик сдвинулся» знает вызывающий
-    /// (из направления хода), а перестройка — защитный fallback, не сигнал.
-    pub fn retarget(&mut self, state: &State) {
-        let new = logical_crates(state);
-        let old: Vec<(f32, f32)> = self.crates.iter().map(|e| (e.tx, e.ty)).collect();
-
-        if old.len() != new.len() {
-            *self = Vis::snap(state);
-            return;
-        }
-
-        let removed: Vec<(f32, f32)> = old.iter().copied().filter(|p| !new.contains(p)).collect();
-        let added: Vec<(f32, f32)> = new.iter().copied().filter(|p| !old.contains(p)).collect();
-
-        match (removed.as_slice(), added.as_slice()) {
-            ([from], [to]) => {
-                for e in &mut self.crates {
-                    if (e.tx, e.ty) == *from {
-                        e.tx = to.0;
-                        e.ty = to.1;
-                        break;
-                    }
-                }
-            }
-            ([], []) => {}
-            _ => {
-                *self = Vis::snap(state);
-            }
-        }
-
+    pub fn apply(&mut self, state: &State, rec: MoveRecord) {
         let (pr, pc) = state.player();
         self.player.tx = pc as f32;
         self.player.ty = pr as f32;
+        if let Some(p) = rec.push {
+            let (fx, fy) = (p.from.1 as f32, p.from.0 as f32);
+            if let Some(e) = self.crates.iter_mut().find(|e| (e.tx, e.ty) == (fx, fy)) {
+                e.tx = p.to.1 as f32;
+                e.ty = p.to.0 as f32;
+            } else {
+                debug_assert!(false, "ящик из MoveRecord не найден среди визуальных");
+            }
+        }
     }
 
     pub fn advance(&mut self, dt: f32) {
@@ -99,20 +74,6 @@ impl Vis {
             c.advance(dt);
         }
     }
-
-    pub fn settled(&self) -> bool {
-        self.player.settled() && self.crates.iter().all(|c| c.settled())
-    }
-}
-
-pub fn logical_crates(state: &State) -> Vec<(f32, f32)> {
-    let w = state.width().max(1);
-    state
-        .tiles()
-        .enumerate()
-        .filter(|(_, t)| matches!(t, Tile::Box | Tile::BoxOnGoal))
-        .map(|(i, _)| ((i % w) as f32, (i / w) as f32))
-        .collect()
 }
 
 /* ---------- частицы ---------- */
@@ -218,7 +179,7 @@ impl Fx {
                 max: 1.9 + hash(i + 17.0) * 1.2,
                 size: 0.08 + hash(i + 21.0) * 0.07,
                 color: colors[(hash(i + 29.0) * colors.len() as f32) as usize % colors.len()],
-                rot: hash(i + 33.0) * 6.28,
+                rot: hash(i + 33.0) * TAU,
                 vr: (hash(i + 37.0) - 0.5) * 9.0,
                 shape: Shape::Chip,
             });

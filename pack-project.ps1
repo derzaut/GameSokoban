@@ -41,6 +41,7 @@ foreach ($f in $files) {
 }
 
 # ---------- 2. Секция проверок ----------
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 if ($RunChecks) {
     Push-Location $ChecksCwd
     try {

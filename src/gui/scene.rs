@@ -16,7 +16,26 @@ pub enum Ay {
     T,
     C,
 }
-const TAU: f32 = std::f32::consts::TAU;
+
+#[derive(Clone, Copy)]
+pub struct Align {
+    pub x: Ax,
+    pub y: Ay,
+}
+
+impl Default for Align {
+    fn default() -> Self {
+        Self { x: Ax::L, y: Ay::T }
+    }
+}
+
+pub struct TextStyle {
+    pub size: f32,
+    pub color: Color,
+    pub align: Align,
+}
+
+pub const TAU: f32 = std::f32::consts::TAU;
 
 #[derive(Default)]
 pub struct Scene {
@@ -81,18 +100,9 @@ impl Scene {
         self.has_geom = true;
         Ok(())
     }
-    pub fn rrstroke(
-        &mut self,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        r: f32,
-        lw: f32,
-        c: Color,
-    ) -> GameResult {
+    pub fn rrstroke(&mut self, rect: Rect, r: f32, lw: f32, c: Color) -> GameResult {
         self.builder
-            .rounded_rectangle(DrawMode::stroke(lw), Rect::new(x, y, w, h), r, c)?;
+            .rounded_rectangle(DrawMode::stroke(lw), rect, r, c)?;
         self.has_geom = true;
         Ok(())
     }
@@ -141,16 +151,8 @@ impl Scene {
         }
         Ok(())
     }
-    pub fn dash_rect(
-        &mut self,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        lw: f32,
-        c: Color,
-        d: f32,
-    ) -> GameResult {
+    pub fn dash_rect(&mut self, rect: Rect, lw: f32, c: Color, d: f32) -> GameResult {
+        let (x, y, w, h) = (rect.x, rect.y, rect.w, rect.h);
         let mut xx = x;
         while xx < x + w {
             let xe = (xx + d).min(x + w);
@@ -174,23 +176,24 @@ impl Scene {
         s: &str,
         x: f32,
         y: f32,
-        size: f32,
-        c: Color,
-        ax: Ax,
-        ay: Ay,
+        style: TextStyle,
     ) -> GameResult {
-        let t = Text::new(TextFragment::new(s.to_string()).color(c).scale(size));
+        let t = Text::new(
+            TextFragment::new(s.to_string())
+                .color(style.color)
+                .scale(style.size),
+        );
         // measure нужен только для не-L/T выравнивания
-        let (dx, dy) = match (ax, ay) {
+        let (dx, dy) = match (style.align.x, style.align.y) {
             (Ax::L, Ay::T) => (0.0, 0.0),
             _ => {
                 let b = t.measure(ctx)?;
-                let dx = match ax {
+                let dx = match style.align.x {
                     Ax::L => 0.0,
                     Ax::C => -b.x * 0.5,
                     Ax::R => -b.x,
                 };
-                let dy = match ay {
+                let dy = match style.align.y {
                     Ay::T => 0.0,
                     Ay::C => -b.y * 0.5,
                 };
@@ -242,7 +245,7 @@ pub fn offset_param(off: [f32; 2]) -> DrawParam {
 /// Копия DrawParam с dest, сдвинутым на off — для текстов.
 /// Сохраняет прочие поля (scale, rotation, color, ...).
 pub fn offset_dp(dp: &DrawParam, off: [f32; 2]) -> DrawParam {
-    let mut d = dp.clone();
+    let mut d = *dp;
     match &mut d.transform {
         Transform::Values { dest, .. } => {
             dest.x += off[0];
